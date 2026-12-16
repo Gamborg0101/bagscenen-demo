@@ -375,25 +375,39 @@ export function formatDuration(minutes: number): string {
 }
 
 /**
- * Helpers' picks on duration shifts keep the start they chose, so when the coordinator moves a shift
- * the picks must move with it (same offset from the shift's start) — otherwise they stay on the old date.
+ * When the coordinator moves a shift, the helpers' picks on it must move along — otherwise they stay
+ * on the old date. Picks on a duration shift keep the start the helper chose (same offset from the
+ * shift's start); picks on a fixed shift are the whole shift, so they take its new start and end.
  * Returns the availabilities whose times change. Picks on deleted shifts are left alone (the FK sets
  * `shiftId` to null, so they become own time windows).
  */
 export function movedPicks<A extends { id: string; shiftId: string | null; startsAt: Date; endsAt: Date | null }>(
-  before: Pick<Shift, "id" | "startsAt">[],
-  after: { id?: string | null; startsAt: Date }[],
+  before: Pick<Shift, "id" | "startsAt" | "endsAt">[],
+  after: { id?: string | null; startsAt: Date; endsAt: Date | null; durationMinutes: number | null }[],
   availabilities: A[],
 ): A[] {
   const delta = new Map<string, number>();
+  const whole = new Map<string, { startsAt: Date; endsAt: Date | null }>();
   for (const old of before) {
     const s = after.find((x) => x.id === old.id);
-    const ms = s ? +s.startsAt - +old.startsAt : 0;
-    if (ms !== 0) delta.set(old.id, ms);
+    if (!s) continue;
+    if (s.durationMinutes == null) {
+      if (!sameTime(s.startsAt, old.startsAt) || !sameTime(s.endsAt, old.endsAt)) whole.set(old.id, { startsAt: s.startsAt, endsAt: s.endsAt });
+    } else {
+      const ms = +s.startsAt - +old.startsAt;
+      if (ms !== 0) delta.set(old.id, ms);
+    }
   }
   return availabilities.flatMap((a) => {
-    const ms = a.shiftId ? delta.get(a.shiftId) : undefined;
+    if (!a.shiftId) return [];
+    const target = whole.get(a.shiftId);
+    if (target) return sameTime(a.startsAt, target.startsAt) && sameTime(a.endsAt, target.endsAt) ? [] : [{ ...a, ...target }];
+    const ms = delta.get(a.shiftId);
     if (!ms) return [];
     return [{ ...a, startsAt: new Date(+a.startsAt + ms), endsAt: a.endsAt && new Date(+a.endsAt + ms) }];
   });
+}
+
+function sameTime(a: Date | null, b: Date | null): boolean {
+  return a === b || (!!a && !!b && +a === +b);
 }

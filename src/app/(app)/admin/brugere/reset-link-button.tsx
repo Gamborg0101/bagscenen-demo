@@ -8,21 +8,33 @@ import { createResetLink, type ResetLinkState } from "./actions";
 export function ResetLinkButton({ userId }: { userId: string }) {
   const [state, action] = useActionState<ResetLinkState, FormData>(createResetLink, {});
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   if (state.url) {
     return (
-      <div className="flex w-full items-center gap-2 sm:w-auto">
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
         <input readOnly value={state.url} className={`${inputClass} text-xs sm:w-56`} onFocus={(e) => e.target.select()} aria-label="Nulstillingslink" />
         <button
           type="button"
           className={buttonClass("secondary", "sm")}
           onClick={async () => {
-            await navigator.clipboard.writeText(state.url!);
-            setCopied(true);
+            // Can fail (no permission, insecure context); then the admin copies it by hand.
+            try {
+              await navigator.clipboard.writeText(state.url!);
+              setCopied(true);
+              setCopyFailed(false);
+            } catch {
+              setCopyFailed(true);
+            }
           }}
         >
           {copied ? "Kopieret" : "Kopiér"}
         </button>
+        {copyFailed && (
+          <p role="alert" className="w-full text-xs text-danger">
+            Kunne ikke kopiere – markér linket og kopiér selv.
+          </p>
+        )}
       </div>
     );
   }

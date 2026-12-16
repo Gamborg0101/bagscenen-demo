@@ -3,7 +3,7 @@
 **Shift planning for the student helpers who run a university venue's events** — concerts, lectures, receptions,
 Friday bars. Built for a venue technician and a team of about ten student helpers.
 
-**Live demo:** https://bagscenen-demo.vercel.app — one click to log in as the coordinator or as a helper. Everything
+**Live demo:** https://bagscenen-demo.vercel.app — one click to log in as the coordinator, a helper or a department secretary. Everything
 in the demo is fictional and resets every night. (The app itself is in Danish.)
 
 <p>
@@ -22,9 +22,8 @@ Bagscenen replaces the chat threads:
 
 - The **coordinator** turns the meeting notes into an event — a form built around the venue's own checklist (stage,
   sound, light, chairs) that only shows the fields that matter — and publishes it.
-- **Helpers** see every upcoming event on their phone and take shifts themselves — whole shifts, or their own time
-  window, which needs a reason and the coordinator's approval — or tap "can't attend" so the coordinator knows who
-  won't come. A shift can't be over-booked: once enough people are on, it shows "Fuld".
+- **Helpers** see every upcoming event on their phone and take shifts themselves — whole shifts, or exactly when they
+  can come ("15–16 and after 17") — or tap "can't attend" so the coordinator knows who won't come.
 - A **timeline** shows who is on when, and a red bar shows where people are still missing.
 - Everyone on the event sees the organiser's contact details, each other's phone numbers, and a shared log of what
   was agreed.
@@ -39,9 +38,6 @@ Bagscenen replaces the chat threads:
 - Every event gets a readable id (`2026-012`). Follow who's on, who can't come and who hasn't answered; put a named
   helper on directly and adjust anyone's shifts. Helpers answer once; changes go through the coordinator.
 - Coverage timeline per event and "missing helpers" across the event list.
-- **Approvals:** a helper's own time window waits for the coordinator, who answers "Godkend" or "Afvis og tag af".
-  A gap the coordinator accepts as good enough can be approved with "Det er fint" and is drawn grey in the timeline.
-- Published events can be deleted by the coordinator.
 - **Booking links:** send an organiser a one-time link to fill in the checklist themselves (Danish/English), then turn
   it into an event with one click.
 - **Channel plans** for sound — per event and per band: mixer-aware input numbering (stagebox vs. local inputs),
@@ -54,6 +50,21 @@ Bagscenen replaces the chat threads:
 - Call or mail the organiser directly; see who else is on and their numbers.
 - Add shifts to their calendar (.ics); install the site on the home screen.
 - Download their own data, edit it, or delete their account.
+
+**For department secretaries** (a separate area, kept apart from the events side on the server)
+- **Computer orders** for new employees: a few questions about the desk and wishes produce a shopping list that fits
+  together (cables, dock, power); standard choices are marked "recommended", and a MacBook needs a department head's
+  approval. Orders are shared by all secretaries, with print/PDF.
+- **Guided webshop ordering:** "Order" asks first, then lists every line with a link to the product in the shop and a
+  per-line "in basket" tick, so a colleague can see how far the basket got. The basket and the purchase stay in the
+  shop — nothing is automated there.
+- **Events** (PhD defences, receptions): templates per kind and a late-catering warning; an event can be linked to
+  the technician's event for the same occasion, so each side sees the other's part (read only).
+
+<p>
+  <img src="docs/screenshots/secretary-order.png" alt="A computer order's shopping list for the webshop" width="66%">
+  <img src="docs/screenshots/secretary-event.png" alt="A secretary's PhD defence event on a phone" width="28%">
+</p>
 
 <p>
   <img src="docs/screenshots/helper-answer.png" alt="A helper picking shifts" width="28%">
@@ -102,7 +113,7 @@ The app holds personal data about students, so it was designed to store as littl
 - **Unit tests** (Vitest) for the domain logic: coverage and gaps, shift times, channel-plan parsing and
   paste-from-Excel, validation, date handling.
 - **End-to-end tests** (Playwright) against a production build: signup → approval → event with standard shifts →
-  a helper takes shifts, applies for their own time window or says they can't attend → the coordinator approves or sees the gap; channel plans
+  a helper takes shifts with split time windows or says they can't attend → the coordinator sees the gap; channel plans
   and QR sharing (including the "plan has changed" check);
   booking links; session invalidation; the retention job. Each run creates its own throwaway database.
 - CI runs lint, type-check, unit tests, `npm audit` and the end-to-end suite on every push.
@@ -137,5 +148,5 @@ assistant.
 
 This repository is the portfolio copy of an app that runs for real at a university venue. The organisation-specific
 details live in a single file (`src/lib/org.ts`), which is neutral here. The demo runs the same code with
-`DEMO_MODE=1`: one-click logins into two shared accounts, no signup or uploads, and the nightly job reloads the sample
+`DEMO_MODE=1`: one-click logins into three shared accounts, no signup or uploads, and the nightly job reloads the sample
 data instead of running the retention clean-up.

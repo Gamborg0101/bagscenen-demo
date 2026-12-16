@@ -10,6 +10,11 @@ export function RetentionButton() {
     <form action={action} className="space-y-2">
       <SubmitButton variant="secondary">Kør oprydning nu</SubmitButton>
       {state.summary && <p className="text-xs text-ok">{state.summary}</p>}
+      {state.error && (
+        <p role="alert" className="text-xs text-danger">
+          {state.error}
+        </p>
+      )}
     </form>
   );
 }

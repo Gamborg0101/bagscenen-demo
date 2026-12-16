@@ -1,23 +1,43 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { addNote, deleteNote } from "@/app/(app)/arrangementer/actions";
 import { TextArea } from "./form-controls";
 import { buttonClass } from "./styles";
 
 export type NoteView = { id: string; author: string; when: string; body: string; canDelete: boolean };
 
-/** Shared "Aftaler & noter" log: helpers record agreements, the coordinator follows along. */
-export function NotesLog({ eventId, notes, canWrite }: { eventId: string; notes: NoteView[]; canWrite: boolean }) {
+type NoteResult = { error?: string };
+
+/**
+ * A shared notes log: on an event, helpers record agreements with the organiser; on a computer order,
+ * secretaries note what happened ("bestilt 3/12, skærmen mangler"). The page passes the actions to use
+ * (bound to its event or order) and the wording.
+ */
+export function NotesLog({
+  notes,
+  canWrite,
+  add,
+  remove,
+  title = "Aftaler & noter",
+  hint = "Skriv det ned, når I aftaler noget med arrangøren — så kan alle følge med.",
+  placeholder = "Fx: Aftalt med arrangøren, at scenen skal stå klar kl. 14",
+}: {
+  notes: NoteView[];
+  canWrite: boolean;
+  add: (body: string) => Promise<NoteResult>;
+  remove: (noteId: string) => Promise<NoteResult>;
+  title?: string;
+  hint?: string;
+  placeholder?: string;
+}) {
   const [body, setBody] = useState("");
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
 
   return (
     <section className="border-t border-line pt-5">
-      <h2 className="mb-1 text-sm font-semibold tracking-wide uppercase">Aftaler & noter</h2>
-      <p className="mb-3 text-xs text-muted">Skriv det ned, når I aftaler noget med arrangøren — så kan alle følge med.</p>
-
+      <h2 className="mb-1 text-sm font-semibold tracking-wide uppercase">{title}</h2>
+      <p className="mb-3 text-xs text-muted">{hint}</p>
 
       {canWrite && (
         <form
@@ -26,18 +46,23 @@ export function NotesLog({ eventId, notes, canWrite }: { eventId: string; notes:
             e.preventDefault();
             setError(undefined);
             start(async () => {
-              const res = await addNote(eventId, body);
+              const res = await add(body);
               if (res.error) setError(res.error);
               else setBody("");
             });
           }}
         >
-          <TextArea aria-label="Ny note" placeholder="Fx: Aftalt med arrangøren, at scenen skal stå klar kl. 14" value={body} onChange={setBody} />
-          {error && <p className="text-xs text-danger">{error}</p>}
+          <TextArea aria-label="Ny note" placeholder={placeholder} value={body} onChange={setBody} />
           <button className={buttonClass("secondary")} disabled={pending || !body.trim()}>
             {pending ? "Gemmer …" : "Tilføj note"}
           </button>
         </form>
+      )}
+      {/* Outside the form: a failed delete must show even for someone who can't add notes. */}
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-danger">
+          {error}
+        </p>
       )}
 
       {notes.length > 0 && (
@@ -49,9 +74,15 @@ export function NotesLog({ eventId, notes, canWrite }: { eventId: string; notes:
                 {n.canDelete && (
                   <button
                     type="button"
-                    className="ml-2 hover:text-danger"
+                    className="ml-2 hover:text-danger disabled:opacity-50"
                     disabled={pending}
-                    onClick={() => start(async () => void (await deleteNote(n.id)))}
+                    onClick={() =>
+                      start(async () => {
+                        setError(undefined);
+                        const res = await remove(n.id);
+                        if (res.error) setError(res.error);
+                      })
+                    }
                   >
                     Slet
                   </button>

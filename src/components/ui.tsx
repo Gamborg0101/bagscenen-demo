@@ -16,6 +16,7 @@ export function Field({
   hint?: string;
 } & React.InputHTMLAttributes<HTMLInputElement>) {
   const id = `f-${name}`;
+  const errorId = `${id}-error`;
   return (
     <div className="space-y-1">
       <label htmlFor={id} className="block text-xs font-medium text-muted">
@@ -27,9 +28,12 @@ export function Field({
         aria-invalid={error ? true : undefined}
         className={inputClass}
         {...props}
+        aria-describedby={error ? errorId : props["aria-describedby"]}
       />
       {error ? (
-        <p className="text-xs text-danger">{error[0]}</p>
+        <p id={errorId} className="text-xs text-danger">
+          {error[0]}
+        </p>
       ) : hint ? (
         <p className="text-xs text-muted">{hint}</p>
       ) : null}
@@ -57,7 +61,12 @@ export function SubmitButton({
 }
 
 export function FormMessage({ error, success }: { error?: string; success?: string }) {
-  if (error) return <p className="rounded-md bg-subtle px-3 py-2 text-xs text-danger">{error}</p>;
+  if (error)
+    return (
+      <p role="alert" className="rounded-md bg-subtle px-3 py-2 text-xs text-danger">
+        {error}
+      </p>
+    );
   if (success) return <p className="rounded-md bg-subtle px-3 py-2 text-xs text-ok">{success}</p>;
   return null;
 }

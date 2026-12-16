@@ -16,4 +16,13 @@ export const ORG = {
   coordinator: "koordinatoren",
   /** Organisation-specific words that make weak passwords (added to the common-password list). */
   weakPasswords: [],
+  /** The new employee's id on computer orders. */
+  employeeIdLabel: "Medarbejder-ID",
+  employeeIdExample: "ab123456",
+  employeeIdPattern: /^[a-z]{2}\d{6}$/i,
+  /** Who supplies computers, and where they are ordered (computer orders). */
+  itDepartment: "IT-afdelingen",
+  itShop: "IT-afdelingens webshop",
+  /** The webshop's address (catalog items store their path; the price check reads the pages there). */
+  itShopUrl: "https://webshop.example",
 } as const;

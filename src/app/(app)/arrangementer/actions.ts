@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { inTeknik } from "@/lib/areas";
 import { audit } from "@/lib/audit";
 import { zonedTimeAfter, zonedToUtc } from "@/lib/datetime";
 import { db } from "@/lib/db";
@@ -12,7 +13,7 @@ import { shiftName } from "@/lib/events/format";
 import { carryHolds, needsApproval } from "@/lib/events/holds";
 import { isEventLocked, noteSchema, responseSchema } from "@/lib/events/response";
 import { heldInvitations } from "@/lib/events/view";
-import { hasRole, requireUser } from "@/lib/session";
+import { hasRole, requireTeknik } from "@/lib/session";
 
 export type ActionResult = { ok?: boolean; error?: string };
 
@@ -21,6 +22,8 @@ function revalidateEvent(eventId: string) {
   revalidatePath(`/admin/arrangementer/${eventId}`);
   revalidatePath("/");
 }
+
+const ALREADY_ON = "Du er allerede på. Kontakt koordinatoren, hvis noget skal ændres.";
 
 type InvitationWithEvent = Prisma.InvitationGetPayload<{ include: { event: { include: { shifts: true } } } }>;
 
@@ -66,16 +69,20 @@ async function applyAnswer(invitation: InvitationWithEvent, input: unknown, acto
   const applying = needsApproval(event.shifts, rows);
   if (byHelper && applying && !reason) return { error: "Skriv kort, hvorfor du ikke kan tage hele vagter." };
 
-  const full = await db.$transaction(async (tx) => {
+  const result = await db.$transaction(async (tx) => {
     // Re-read under the lock: someone else may have taken the last place since the page loaded.
     await lockEventStaffing(tx, event.id);
+    // The answer itself may have changed too (another tab said yes, or the coordinator removed it).
+    const current = await tx.invitation.findUnique({ where: { id: invitation.id }, select: { status: true, partialReason: true } });
+    if (!current) return { error: "Svaret findes ikke længere. Genindlæs siden." };
+    if (byHelper && current.status === "ACCEPTED") return { error: ALREADY_ON };
     const shifts = await tx.shift.findMany({ where: { eventId: event.id } });
     const invitations = await tx.invitation.findMany({ where: { eventId: event.id }, include: { availabilities: true } });
     const mine = rows.map((r, i) => ({ ...r, id: `new-${i}`, invitationId: invitation.id }));
     const after = invitations.map((i) => (i.id === invitation.id ? { ...i, status, availabilities: mine, partialApproval: null } : i));
     const before = byHelper ? heldInvitations(shifts, invitations) : invitations;
     const overbooked = newlyOverbooked({ shifts, invitations: before }, { shifts, invitations: byHelper ? carryHolds(before, after) : after });
-    if (overbooked) return overbooked;
+    if (overbooked) return { full: overbooked };
 
     await tx.availability.deleteMany({ where: { invitationId: invitation.id } });
     await tx.availability.createMany({ data: rows.map((r) => ({ ...r, invitationId: invitation.id })) });
@@ -86,12 +93,17 @@ async function applyAnswer(invitation: InvitationWithEvent, input: unknown, acto
         respondedAt: new Date(),
         partialApproval: byHelper && applying ? "PENDING" : null,
         // A coordinator's change keeps the helper's reason while own windows remain.
-        partialReason: !applying ? null : byHelper ? reason : invitation.partialReason,
+        partialReason: !applying ? null : byHelper ? reason : current.partialReason,
       },
     });
     return null;
   });
-  if (full) {
+  if (result && "error" in result) {
+    revalidateEvent(event.id);
+    return { error: result.error };
+  }
+  if (result) {
+    const { full } = result;
     revalidateEvent(event.id);
     return { error: `${shiftName(full)} har allerede ${full.helpersNeeded} på i det tidsrum. Genindlæs siden for at se, hvor der mangler folk.` };
   }
@@ -107,7 +119,7 @@ async function applyAnswer(invitation: InvitationWithEvent, input: unknown, acto
  * (so nothing changes without the coordinator knowing).
  */
 export async function respondToEvent(eventId: string, input: unknown): Promise<ActionResult> {
-  const user = await requireUser();
+  const user = await requireTeknik();
   z.cuid().parse(eventId);
   const event = await db.event.findUnique({ where: { id: eventId }, select: { status: true, startsAt: true, endsAt: true } });
   if (!event || event.status === "DRAFT") return { error: "Arrangementet findes ikke." };
@@ -116,7 +128,7 @@ export async function respondToEvent(eventId: string, input: unknown): Promise<A
     where: { eventId_userId: { eventId, userId: user.id } },
     include: { event: { include: { shifts: true } } },
   });
-  if (invitation?.status === "ACCEPTED") return { error: "Du er allerede på. Kontakt koordinatoren, hvis noget skal ændres." };
+  if (invitation?.status === "ACCEPTED") return { error: ALREADY_ON };
   if (!invitation) {
     if (event.status !== "PUBLISHED" || isEventLocked(event)) return { error: "Arrangementet tager ikke imod svar." };
     invitation = await db.invitation.upsert({
@@ -132,16 +144,20 @@ export async function respondToEvent(eventId: string, input: unknown): Promise<A
 
 /** Coordinator changes a helper's shifts or cancels them ("Ret vagter" / "Meld fra"). */
 export async function setHelperAnswer(invitationId: string, input: unknown): Promise<ActionResult> {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   z.cuid().parse(invitationId);
-  const invitation = await db.invitation.findUnique({ where: { id: invitationId }, include: { event: { include: { shifts: true } } } });
+  const invitation = await db.invitation.findUnique({
+    where: { id: invitationId },
+    include: { event: { include: { shifts: true } }, user: { select: { role: true } } },
+  });
   if (!invitation) return { error: "Medhjælperen er ikke længere på arrangementet." };
+  if (!inTeknik(invitation.user.role)) return { error: "Brugeren er flyttet til administration og kan ikke tage vagter." };
   const status = responseSchema.safeParse(input).data?.status;
   return applyAnswer(invitation, input, actor.id, status === "DECLINED" ? "invitation.coordinator_decline" : "invitation.coordinator_update", false);
 }
 
 export async function addNote(eventId: string, body: string): Promise<ActionResult> {
-  const user = await requireUser();
+  const user = await requireTeknik();
   z.cuid().parse(eventId);
   const parsed = noteSchema.safeParse(body);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
@@ -162,7 +178,7 @@ export async function addNote(eventId: string, body: string): Promise<ActionResu
 
 /** Authors can delete their own notes; leads/admins can delete any. */
 export async function deleteNote(noteId: string): Promise<ActionResult> {
-  const user = await requireUser();
+  const user = await requireTeknik();
   z.cuid().parse(noteId);
   const note = await db.eventNote.findUnique({ where: { id: noteId } });
   if (!note) return { ok: true };

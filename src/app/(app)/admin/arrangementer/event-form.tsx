@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { EventType, LightingPreset, ShiftKind } from "@prisma/client";
 import { DateInput, TimeInput } from "@/components/date-time-inputs";
@@ -55,26 +55,46 @@ export function EventForm({ eventId, requestId, initial }: Props) {
   const [f, setF] = useState<EventFormInput>(initial ?? emptyEventForm());
   const [result, setResult] = useState<SaveEventResult>({});
   const [pending, startTransition] = useTransition();
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const backFromCancel = () => {
+    setConfirmingCancel(false);
+    requestAnimationFrame(() => saveButton.current?.focus());
+  };
+  const cancelling = f.status === "CANCELLED" && initial?.status !== "CANCELLED";
+  // Stable React keys for the shift rows (client only, never sent): index keys made a removed row's
+  // local state (e.g. "Tilføj navn / note" opened) jump to the next row.
+  const keyCounter = useRef(0);
+  const newKey = () => `shift-${keyCounter.current++}`;
+  const [shiftKeys, setShiftKeys] = useState<string[]>(() => (initial?.shifts ?? []).map((_, i) => `initial-${i}`));
+  // The last valid date and times: clearing a field while retyping it must not become the reference
+  // that shifts move from (else the next date gives a delta of 0 and shifts stay on the old day).
+  const anchor = useRef({ date: f.date, startTime: f.startTime, endTime: f.endTime });
 
   function set<K extends keyof EventFormInput>(key: K, value: EventFormInput[K]) {
     setF((prev) => ({ ...prev, [key]: value }));
   }
 
-  // Changing the event date moves the shifts along by the same number of days.
+  // Changing the event date moves the shifts along by the same number of days (from the last valid date).
   function setDate(date: string) {
-    setF((prev) => {
-      const delta = prev.date && date ? daysBetween(prev.date, date) : 0;
-      const shifts = prev.shifts.map((s) => ({ ...s, date: !s.date ? date : delta ? addDays(s.date, delta) : s.date }));
-      return { ...prev, date, shifts };
-    });
+    if (!date) return set("date", "");
+    const from = anchor.current.date;
+    anchor.current = { ...anchor.current, date };
+    const delta = from ? daysBetween(from, date) : 0;
+    setF((prev) => ({
+      ...prev,
+      date,
+      shifts: prev.shifts.map((s) => ({ ...s, date: !s.date ? date : delta ? addDays(s.date, delta) : s.date })),
+    }));
   }
 
-  // Changing the event's start/end moves the shifts that are tied to them.
+  // Changing the event's start/end moves the shifts that are tied to them (from the last valid times).
+  // A cleared field leaves the shifts alone until a new time is typed.
   function setTimes(patch: { startTime?: string; endTime?: string | null }) {
-    setF((prev) => {
-      const next = { startTime: patch.startTime ?? prev.startTime, endTime: patch.endTime !== undefined ? patch.endTime : prev.endTime };
-      return { ...prev, ...next, shifts: syncShiftsToEvent(prev.shifts, prev, next) };
-    });
+    const from = { startTime: anchor.current.startTime, endTime: anchor.current.endTime };
+    const next = { startTime: patch.startTime || from.startTime, endTime: patch.endTime || from.endTime };
+    anchor.current = { ...anchor.current, ...next };
+    setF((prev) => ({ ...prev, ...patch, shifts: syncShiftsToEvent(prev.shifts, from, next) }));
   }
 
   function toggleSection(key: SectionKey) {
@@ -89,10 +109,31 @@ export function EventForm({ eventId, requestId, initial }: Props) {
 
   function removeRow(key: "contacts" | "shifts", index: number) {
     set(key, f[key].filter((_, i) => i !== index) as never);
+    if (key === "shifts") setShiftKeys((keys) => keys.filter((_, i) => i !== index));
   }
 
+  function setShifts(rows: ShiftFormRow[]) {
+    set("shifts", rows);
+    setShiftKeys(rows.map(() => newKey()));
+  }
+
+  function addShift(row: ShiftFormRow) {
+    const key = newKey();
+    set("shifts", [...f.shifts, row]);
+    setShiftKeys((keys) => [...keys, key]);
+  }
+
+  // Submitting (Gem, or Enter in a field) never cancels an event: that takes the "Ja, aflys" button,
+  // which is not a submit button, so Enter can't reach it as the form's default button.
   function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (pending) return;
+    if (cancelling) return setConfirmingCancel(true);
+    save();
+  }
+
+  function save() {
+    setConfirmingCancel(false);
     startTransition(async () => {
       let res: SaveEventResult;
       try {
@@ -111,7 +152,7 @@ export function EventForm({ eventId, requestId, initial }: Props) {
   return (
     <form onSubmit={submit} className="space-y-8 pb-24">
       {result.error && (
-        <div className="rounded-md border border-danger/40 p-3 text-danger">
+        <div role="alert" className="rounded-md border border-danger/40 p-3 text-danger">
           <p className="font-medium">{result.error}</p>
           <ul className="mt-1 list-disc pl-5 text-xs">
             {result.issues?.map((i) => (
@@ -340,7 +381,7 @@ export function EventForm({ eventId, requestId, initial }: Props) {
         hint="Fast tid, eller en varighed hvor medhjælperne selv vælger hvornår de starter. Medhjælperne opfordres til at tage hele vagter."
       >
         {f.shifts.map((s, i) => (
-          <ShiftRow key={i} row={s} onChange={(patch) => updateRow("shifts", i, patch)} onRemove={() => removeRow("shifts", i)} />
+          <ShiftRow key={shiftKeys[i] ?? i} row={s} onChange={(patch) => updateRow("shifts", i, patch)} onRemove={() => removeRow("shifts", i)} />
         ))}
         <div className="flex flex-wrap gap-2">
           {f.shifts.length === 0 && (
@@ -349,17 +390,14 @@ export function EventForm({ eventId, requestId, initial }: Props) {
               className={buttonClass("primary")}
               disabled={!f.date || !f.startTime}
               title={!f.date || !f.startTime ? "Udfyld dato og starttid først" : undefined}
-              onClick={() => set("shifts", standardShifts(f.date, f.startTime, f.endTime))}
+              onClick={() => setShifts(standardShifts(f.date, f.startTime, f.endTime))}
             >
               Standardvagter
             </button>
           )}
           <AddButton
             onClick={() =>
-              set("shifts", [
-                ...f.shifts,
-                { id: null, kind: "ANDET", label: "", date: f.date, mode: "FIXED", start: f.startTime, end: null, durationMinutes: null, notes: "" },
-              ])
+              addShift({ id: null, kind: "ANDET", label: "", date: f.date, mode: "FIXED", start: f.startTime, end: null, durationMinutes: null, notes: "" })
             }
           >
             Tilføj vagt
@@ -377,19 +415,44 @@ export function EventForm({ eventId, requestId, initial }: Props) {
       {/* ---------- Save bar ---------- */}
       <div className="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-bg/95 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          <Segmented
-            label="Status"
-            value={f.status}
-            onChange={(v) => set("status", v)}
-            options={[
-              { value: "DRAFT", label: "Kladde" },
-              { value: "PUBLISHED", label: "Klar" },
-              ...(eventId ? [{ value: "CANCELLED" as const, label: "Aflyst" }] : []),
-            ]}
-          />
-          <button type="submit" disabled={pending} className={`${buttonClass("primary")} ml-auto min-w-24`}>
-            {pending ? "Gemmer …" : "Gem"}
-          </button>
+          {confirmingCancel ? (
+            <>
+              {/* Keys keep React from reusing "Gem" (a submit button) as "Tilbage", which made "Tilbage" submit again. */}
+              <p key="ask" role="alert" className="text-sm text-danger">
+                Aflys arrangementet? Medhjælperne på det kan se, at det er aflyst.
+              </p>
+              <button
+                key="back"
+                type="button"
+                autoFocus
+                className={`${buttonClass("secondary")} ml-auto`}
+                onClick={backFromCancel}
+                onKeyDown={(e) => e.key === "Escape" && backFromCancel()}
+              >
+                Tilbage
+              </button>
+              <button key="confirm" type="button" className={buttonClass("danger")} onClick={save} onKeyDown={(e) => e.key === "Escape" && backFromCancel()}>
+                Ja, aflys
+              </button>
+            </>
+          ) : (
+            <>
+              <Segmented
+                key="status"
+                label="Status"
+                value={f.status}
+                onChange={(v) => set("status", v)}
+                options={[
+                  { value: "DRAFT", label: "Kladde" },
+                  { value: "PUBLISHED", label: "Klar" },
+                  ...(eventId ? [{ value: "CANCELLED" as const, label: "Aflyst" }] : []),
+                ]}
+              />
+              <button key="save" ref={saveButton} type="submit" disabled={pending} className={`${buttonClass("primary")} ml-auto min-w-24`}>
+                {pending ? "Gemmer …" : "Gem"}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </form>

@@ -6,7 +6,7 @@ import { burnPasswordCheck, verifyPassword } from "@/lib/password";
 import { isDemo } from "@/lib/demo";
 import { resetDemoData } from "@/lib/demo-seed";
 import { DEMO_USERS } from "@/lib/demo-users";
-import { demoLoginAllowed, loginAllowed } from "@/lib/rate-limit";
+import { demoLoginAllowed, loginAllowed, chargeLoginAttempt } from "@/lib/rate-limit";
 import { loginSchema } from "@/lib/validation/user";
 
 class RateLimited extends CredentialsSignin {
@@ -26,6 +26,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const { email, password } = parsed.data;
 
         if (!(await loginAllowed(email))) throw new RateLimited();
+        const refund = await chargeLoginAttempt(email);
 
         const user = await db.user.findUnique({ where: { email } });
         if (!user || user.anonymizedAt) {
@@ -33,6 +34,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           return null;
         }
         if (!(await verifyPassword(user.passwordHash, password))) return null;
+        // The right password: not a failed guess, whatever the account's status.
+        await refund();
         if (user.status === "DISABLED") return null;
 
         // Only the id and session version go into the JWT; role/status are re-read from the DB on every request.
@@ -47,7 +50,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             credentials: { role: {} },
             async authorize(raw) {
               const role = raw?.role;
-              if (role !== "coordinator" && role !== "helper") return null;
+              if (role !== "coordinator" && role !== "helper" && role !== "administration") return null;
               if (!(await demoLoginAllowed())) throw new RateLimited();
               const { id, role: userRole } = DEMO_USERS[role];
               if (!(await db.user.findUnique({ where: { id }, select: { id: true } }))) await resetDemoData(db);

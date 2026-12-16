@@ -60,9 +60,10 @@ describe("signupSchema", () => {
 });
 
 describe("canManageUser", () => {
-  const admin = { id: "a", role: "ADMIN" as const };
-  const lead = { id: "l", role: "LEAD" as const };
-  const helper = { id: "h", role: "HELPER" as const };
+  const admin = { id: "a", role: "ADMIN" as const, status: "ACTIVE" as const };
+  const lead = { id: "l", role: "LEAD" as const, status: "ACTIVE" as const };
+  const helper = { id: "h", role: "HELPER" as const, status: "ACTIVE" as const };
+  const pending = { id: "p", role: "HELPER" as const, status: "PENDING" as const };
 
   it("admin manages everyone but themselves", () => {
     expect(canManageUser(admin, lead)).toBe(true);
@@ -73,10 +74,17 @@ describe("canManageUser", () => {
   it("lead manages only helpers", () => {
     expect(canManageUser(lead, helper)).toBe(true);
     expect(canManageUser(lead, admin)).toBe(false);
-    expect(canManageUser(lead, { id: "l2", role: "LEAD" })).toBe(false);
+    expect(canManageUser(lead, { ...lead, id: "l2" })).toBe(false);
+    expect(canManageUser(lead, { ...helper, status: "DISABLED" })).toBe(true);
+    expect(canManageUser(lead, { ...helper, role: "ADMINISTRATION" })).toBe(false);
+  });
+
+  it("only admin handles a pending signup", () => {
+    expect(canManageUser(lead, pending)).toBe(false);
+    expect(canManageUser(admin, pending)).toBe(true);
   });
 
   it("helper manages no one", () => {
-    expect(canManageUser(helper, { id: "h2", role: "HELPER" })).toBe(false);
+    expect(canManageUser(helper, { ...helper, id: "h2" })).toBe(false);
   });
 });

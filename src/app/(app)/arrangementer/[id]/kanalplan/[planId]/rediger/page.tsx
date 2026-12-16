@@ -4,13 +4,13 @@ import { z } from "zod";
 import type { ChannelRow } from "@/lib/channel-plan";
 import { getPlan } from "@/lib/channel-plan-queries";
 import { canEditPlans, canViewEvent } from "@/lib/events/access";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { ChannelEditor } from "./channel-editor";
 
 export const metadata = { title: "Redigér kanalplan · Bagscenen" };
 
 export default async function EditPlanPage({ params }: { params: Promise<{ id: string; planId: string }> }) {
-  const user = await requireUser();
+  const user = await requireTeknik();
   const { id, planId } = await params;
   if (!z.cuid().safeParse(planId).success) notFound();
   const plan = await getPlan(planId);

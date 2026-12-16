@@ -4,7 +4,7 @@ import { buttonClass, inputClass } from "@/components/styles";
 import { formatRange, formatShortDay } from "@/lib/datetime";
 import { db } from "@/lib/db";
 import { EVENT_STATUS_LABEL, EVENT_TYPE_LABEL } from "@/lib/events/labels";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { staffingSummary } from "@/lib/events/view";
 import { formatEventRef, parseEventRef } from "@/lib/events/ref";
 import { eventTimeWhere } from "@/lib/events/response";
@@ -14,7 +14,7 @@ export const metadata = { title: "Arrangementer · Bagscenen" };
 type SearchParams = Promise<{ vis?: string; q?: string; type?: string }>;
 
 export default async function EventsPage({ searchParams }: { searchParams: SearchParams }) {
-  await requireUser("LEAD");
+  await requireTeknik("LEAD");
   const { vis, q, type } = await searchParams;
   const archive = vis === "arkiv";
   const query = q?.trim().slice(0, 100) ?? "";

@@ -1,12 +1,12 @@
 import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/session";
+import { requireSignedIn } from "@/lib/session";
 
 // GDPR art. 15 + 20: everything the portal holds about the logged-in user, as JSON.
 export async function GET() {
-  const user = await requireUser();
+  const user = await requireSignedIn();
 
-  const [profile, invitations, notes, actions] = await Promise.all([
+  const [profile, invitations, notes, orders, actions] = await Promise.all([
     db.user.findUniqueOrThrow({
       where: { id: user.id },
       select: { firstName: true, lastName: true, email: true, phone: true, role: true, status: true, createdAt: true, updatedAt: true },
@@ -27,6 +27,11 @@ export async function GET() {
       where: { authorId: user.id },
       select: { body: true, createdAt: true, event: { select: { title: true, startsAt: true } } },
     }),
+    // Computer orders you created. The new employee's details are theirs, not yours, so they are left out.
+    db.computerOrder.findMany({
+      where: { createdById: user.id },
+      select: { id: true, status: true, createdAt: true, updatedAt: true },
+    }),
     db.auditLog.findMany({
       where: { actorId: user.id },
       select: { action: true, entity: true, createdAt: true },
@@ -42,6 +47,7 @@ export async function GET() {
       profile,
       invitations,
       notes,
+      orders,
       actions,
     },
     null,

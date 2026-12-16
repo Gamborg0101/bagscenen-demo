@@ -5,14 +5,14 @@ import { shiftName } from "@/lib/events/format";
 import { getEventWithRelations } from "@/lib/events/queries";
 import { buildIcs, type IcsEvent } from "@/lib/ics";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { formatEventRef } from "@/lib/events/ref";
 
 const TWO_HOURS = 2 * 3600_000;
 
 // "Tilføj til kalender": the viewer's own shifts (or the event itself if they haven't said yes).
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
+  const user = await requireTeknik();
   const { id } = await params;
   if (!z.cuid().safeParse(id).success) notFound();
   const event = await getEventWithRelations(id);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useFormStatus } from "react-dom";
 import { buttonClass } from "@/components/styles";
 import { deleteEvent } from "../actions";
 
@@ -19,10 +20,7 @@ export function DeleteEvent({ eventId, title, isDraft, helperCount }: { eventId:
             {helperCount > 0 && ` ${helperCount} ${helperCount === 1 ? "medhjælpers svar" : "medhjælperes svar"} slettes også.`}
           </p>
           <div className="flex flex-wrap gap-2">
-            <button className={buttonClass("danger")}>Ja, slet</button>
-            <button type="button" className={buttonClass("secondary")} onClick={() => setConfirming(false)}>
-              Annullér
-            </button>
+            <ConfirmButtons onCancel={() => setConfirming(false)} />
           </div>
         </form>
       ) : (
@@ -31,5 +29,20 @@ export function DeleteEvent({ eventId, title, isDraft, helperCount }: { eventId:
         </button>
       )}
     </div>
+  );
+}
+
+/** Inside the form, so both buttons know when the delete is running (no double submits, no cancel midway). */
+function ConfirmButtons({ onCancel }: { onCancel: () => void }) {
+  const { pending } = useFormStatus();
+  return (
+    <>
+      <button className={buttonClass("danger")} disabled={pending}>
+        {pending ? "Sletter …" : "Ja, slet"}
+      </button>
+      <button type="button" className={buttonClass("secondary")} disabled={pending} onClick={onCancel}>
+        Annullér
+      </button>
+    </>
   );
 }

@@ -5,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { DEMO_DISABLED_MESSAGE, isDemo } from "@/lib/demo";
 import { canEditPlans, canViewEvent } from "@/lib/events/access";
+import { gate } from "@/lib/areas";
 import { currentUser, type CurrentUser } from "@/lib/session";
 import { TECHRIDER_MAX_BYTES, attachmentHeader, isPdf, sanitizeFilename } from "@/lib/techrider";
 
@@ -17,7 +18,7 @@ async function load(params: Params["params"]) {
   const { id, planId } = await params;
   if (!z.cuid().safeParse(planId).success) return null;
   const user = await currentUser();
-  if (!user || user.status !== "ACTIVE" || user.anonymizedAt) return null;
+  if (!user || gate(user, { area: "teknik", minRole: "HELPER" }) !== "ok") return null;
   const plan = await db.channelPlan.findUnique({
     where: { id: planId },
     select: { id: true, eventId: true, event: { select: { id: true, status: true, startsAt: true, endsAt: true } } },

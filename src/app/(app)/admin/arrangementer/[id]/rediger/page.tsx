@@ -3,13 +3,13 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { eventToForm } from "@/lib/events/form";
 import { getEventWithRelations } from "@/lib/events/queries";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { EventForm } from "../../event-form";
 
 export const metadata = { title: "Redigér arrangement · Bagscenen" };
 
 export default async function EditEventPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireUser("LEAD");
+  await requireTeknik("LEAD");
   const { id } = await params;
   if (!z.cuid().safeParse(id).success) notFound();
   const event = await getEventWithRelations(id);

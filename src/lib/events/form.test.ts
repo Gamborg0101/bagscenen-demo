@@ -113,7 +113,7 @@ describe("validation", () => {
       title: "Oplæg",
       date: "2026-09-24",
       startTime: "15:00",
-      contacts: [{ name: "Kontaktperson", role: "", email: "person@example.org", phone: "" }],
+      contacts: [{ name: "Kontaktperson", role: "", email: "person@hum.ku.dk", phone: "" }],
     });
     expect(r.success).toBe(true);
   });
@@ -193,16 +193,17 @@ describe("formatDuration", () => {
 describe("movedPicks", () => {
   const d = (s: string) => new Date(s);
   const before = [
-    { id: "ned", startsAt: d("2026-11-15T21:00:00Z") },
-    { id: "fix", startsAt: d("2026-11-15T15:00:00Z") },
+    { id: "ned", startsAt: d("2026-11-15T21:00:00Z"), endsAt: d("2026-11-15T23:00:00Z"), durationMinutes: 120 },
+    { id: "fix", startsAt: d("2026-11-15T15:00:00Z"), endsAt: d("2026-11-15T18:00:00Z"), durationMinutes: null },
   ];
   const picks = [
     { id: "a", shiftId: "ned", startsAt: d("2026-11-15T21:30:00Z"), endsAt: d("2026-11-15T23:30:00Z") },
     { id: "b", shiftId: null, startsAt: d("2026-11-15T15:00:00Z"), endsAt: null },
+    { id: "c", shiftId: "fix", startsAt: d("2026-11-15T15:00:00Z"), endsAt: d("2026-11-15T18:00:00Z") },
   ];
 
-  it("moves picks by the same amount as their shift", () => {
-    const after = [{ id: "ned", startsAt: d("2026-11-20T21:00:00Z") }, { id: "fix", startsAt: d("2026-11-15T15:00:00Z") }];
+  it("moves duration picks by the same amount as their shift", () => {
+    const after = [{ ...before[0], startsAt: d("2026-11-20T21:00:00Z"), endsAt: d("2026-11-20T23:00:00Z") }, before[1]];
     expect(movedPicks(before, after, picks)).toEqual([
       { id: "a", shiftId: "ned", startsAt: d("2026-11-20T21:30:00Z"), endsAt: d("2026-11-20T23:30:00Z") },
     ]);
@@ -210,5 +211,19 @@ describe("movedPicks", () => {
 
   it("leaves own time windows and unmoved shifts alone", () => {
     expect(movedPicks(before, before, picks)).toEqual([]);
+  });
+
+  it("gives fixed-shift picks the shift's new start and end", () => {
+    const after = [before[0], { ...before[1], startsAt: d("2026-11-16T14:00:00Z"), endsAt: d("2026-11-16T19:00:00Z") }];
+    expect(movedPicks(before, after, picks)).toEqual([
+      { id: "c", shiftId: "fix", startsAt: d("2026-11-16T14:00:00Z"), endsAt: d("2026-11-16T19:00:00Z") },
+    ]);
+  });
+
+  it("follows a fixed shift whose end alone changed", () => {
+    const later = [before[0], { ...before[1], endsAt: d("2026-11-15T20:00:00Z") }];
+    expect(movedPicks(before, later, picks)).toEqual([{ ...picks[2], endsAt: d("2026-11-15T20:00:00Z") }]);
+    const open = [before[0], { ...before[1], endsAt: null }];
+    expect(movedPicks(before, open, picks)).toEqual([{ ...picks[2], endsAt: null }]);
   });
 });

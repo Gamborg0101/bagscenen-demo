@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { isoToDisplayDate, maskDate, maskTime, parseDate, parseTime } from "@/lib/datetime-input";
 import { inputClass } from "./styles";
 
@@ -13,9 +13,38 @@ type FieldProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "o
   onChange: (value: string) => void;
 };
 
-export function TimeInput({ value, onChange, className = "", onBlur, ...props }: FieldProps) {
+/** Text in a time field that can't be read as a time ("25:00", "9:6"): the form must not be sent with it. */
+const badTime = (text: string) => text.trim() !== "" && parseTime(text) === null;
+
+/**
+ * The first time field under `root` holding text that isn't a time, or null. For "forms" without a <form> (buttons
+ * that call an action): check this before sending, and focus the field. A real <form> is guarded by TimeInput itself.
+ */
+export function firstInvalidTime(root: ParentNode | null): HTMLInputElement | null {
+  return [...(root?.querySelectorAll<HTMLInputElement>("input[data-time-field]") ?? [])].find((el) => badTime(el.value)) ?? null;
+}
+
+/**
+ * `className` styles the text field. Text that isn't a time stays in the field, marked "Skriv tt:mm" — it never
+ * quietly becomes empty: the field's <form> won't submit until it is fixed (the value passed on meanwhile is "").
+ */
+export function TimeInput({ value, onChange, className = "", onBlur, onKeyDown, ...props }: FieldProps) {
   const [text, setText] = useState(value ?? "");
   const [invalid, setInvalid] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const messageId = useId();
+
+  // Parses what was typed ("9" → "09:00"); runs on blur and on Enter, before the form submits.
+  function commit() {
+    const parsed = parseTime(text);
+    if (parsed) {
+      setText(parsed);
+      onChange(parsed);
+    } else if (text) {
+      setInvalid(true);
+      onChange("");
+    }
+  }
 
   // Follow changes from outside (e.g. "Standardvagter" filling in times).
   useEffect(() => {
@@ -26,36 +55,61 @@ export function TimeInput({ value, onChange, className = "", onBlur, ...props }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
+  // Stops the form's submit (before React's handler or action sees it) while this field holds text that isn't a time.
+  useEffect(() => {
+    const form = input.current?.form;
+    if (!form) return;
+    const guard = (e: Event) => {
+      const el = input.current;
+      if (!el || !badTime(el.value)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setInvalid(true);
+      el.focus();
+    };
+    form.addEventListener("submit", guard, true);
+    return () => form.removeEventListener("submit", guard, true);
+  }, []);
+
+  const marked = invalid || props["aria-invalid"];
+  const describedBy = [props["aria-describedby"], invalid && messageId].filter(Boolean).join(" ") || undefined;
   return (
-    <input
-      {...props}
-      type="text"
-      inputMode="numeric"
-      autoComplete="off"
-      placeholder={props.placeholder ?? "tt:mm"}
-      maxLength={5}
-      aria-invalid={invalid || undefined}
-      className={`${inputClass} tabular-nums ${invalid ? "border-danger!" : ""} ${className}`}
-      value={text}
-      onChange={(e) => {
-        const masked = maskTime(e.target.value);
-        setText(masked);
-        setInvalid(false);
-        if (masked === "") onChange("");
-        else if (masked.length === 5) onChange(parseTime(masked) ?? "");
-      }}
-      onBlur={(e) => {
-        const parsed = parseTime(text);
-        if (parsed) {
-          setText(parsed);
-          onChange(parsed);
-        } else if (text) {
-          setInvalid(true);
-          onChange("");
-        }
-        onBlur?.(e);
-      }}
-    />
+    <span className="block">
+      <input
+        {...props}
+        ref={input}
+        data-time-field=""
+        type="text"
+        inputMode="numeric"
+        autoComplete="off"
+        placeholder={props.placeholder ?? "tt:mm"}
+        maxLength={5}
+        aria-invalid={marked || undefined}
+        aria-describedby={describedBy}
+        className={`${inputClass} tabular-nums ${marked ? "border-danger!" : ""} ${className}`}
+        value={text}
+        onChange={(e) => {
+          const masked = maskTime(e.target.value);
+          setText(masked);
+          setInvalid(false);
+          if (masked === "") onChange("");
+          else if (masked.length === 5) onChange(parseTime(masked) ?? "");
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          onKeyDown?.(e);
+        }}
+        onBlur={(e) => {
+          commit();
+          onBlur?.(e);
+        }}
+      />
+      {invalid && (
+        <span id={messageId} className="mt-1 block text-xs text-danger">
+          Skriv tt:mm
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -66,11 +120,22 @@ export function DateInput({
   className = "",
   inputClassName = "",
   onBlur,
+  onKeyDown,
   ...props
 }: FieldProps & { inputClassName?: string }) {
   const [text, setText] = useState(isoToDisplayDate(value ?? ""));
   const [invalid, setInvalid] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+
+  // Parses what was typed; runs on blur and on Enter, before the form submits.
+  function commit() {
+    const parsed = parseDate(text);
+    if (parsed) onChange(parsed);
+    else if (text) {
+      setInvalid(true);
+      onChange("");
+    }
+  }
 
   useEffect(() => {
     if ((parseDate(text) ?? "") !== (value ?? "")) {
@@ -89,8 +154,8 @@ export function DateInput({
         autoComplete="off"
         placeholder={props.placeholder ?? "dd/mm/åååå"}
         maxLength={10}
-        aria-invalid={invalid || undefined}
-        className={`${inputClass} pr-10 tabular-nums ${invalid ? "border-danger!" : ""} ${inputClassName}`}
+        aria-invalid={invalid || props["aria-invalid"] || undefined}
+        className={`${inputClass} pr-10 tabular-nums ${invalid || props["aria-invalid"] ? "border-danger!" : ""} ${inputClassName}`}
         value={text}
         onChange={(e) => {
           const masked = maskDate(e.target.value);
@@ -99,13 +164,12 @@ export function DateInput({
           if (masked === "") onChange("");
           else if (masked.length === 10) onChange(parseDate(masked) ?? "");
         }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit();
+          onKeyDown?.(e);
+        }}
         onBlur={(e) => {
-          const parsed = parseDate(text);
-          if (parsed) onChange(parsed);
-          else if (text) {
-            setInvalid(true);
-            onChange("");
-          }
+          commit();
           onBlur?.(e);
         }}
       />

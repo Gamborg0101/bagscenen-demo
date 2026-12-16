@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { ThemeSync } from "@/components/theme-sync";
 import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
@@ -50,6 +51,7 @@ export default async function RootLayout({
         <script nonce={nonce} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} font-sans text-sm antialiased`}>
+        <ThemeSync />
         {children}
       </body>
     </html>

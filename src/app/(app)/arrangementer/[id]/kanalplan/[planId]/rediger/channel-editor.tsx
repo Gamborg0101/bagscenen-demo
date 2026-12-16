@@ -72,6 +72,23 @@ export function ChannelEditor({ eventId, plan, initialRows }: Props) {
     };
   }, [dirty]);
 
+  // Escape closes the "leave with unsaved changes" dialog (same as Annullér).
+  useEffect(() => {
+    if (!leaveTo) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setLeaveTo(null);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [leaveTo]);
+
+  function remove() {
+    setMessage({});
+    start(async () => {
+      // On success the action redirects to the event.
+      const res = await deletePlan(plan.id);
+      if (res?.error) setMessage({ error: res.error });
+    });
+  }
+
   function change(next: ChannelRow[]) {
     setRows(next);
     setDirty(true);
@@ -363,12 +380,17 @@ export function ChannelEditor({ eventId, plan, initialRows }: Props) {
         {confirmDelete ? (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-danger">Slet kanalplanen for {name}?</span>
-            <button type="button" className={buttonClass("danger", "sm")} disabled={pending} onClick={() => start(async () => void (await deletePlan(plan.id)))}>
+            <button type="button" className={buttonClass("danger", "sm")} disabled={pending} onClick={remove}>
               Ja, slet
             </button>
             <button type="button" className={buttonClass("secondary", "sm")} onClick={() => setConfirmDelete(false)}>
               Annullér
             </button>
+            {message.error && (
+              <p role="alert" className="w-full text-xs text-danger">
+                {message.error}
+              </p>
+            )}
           </div>
         ) : (
           <button type="button" className={buttonClass("danger", "sm")} onClick={() => setConfirmDelete(true)}>

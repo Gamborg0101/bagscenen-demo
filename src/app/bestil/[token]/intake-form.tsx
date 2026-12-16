@@ -5,7 +5,7 @@ import Link from "next/link";
 import { DateInput, TimeInput } from "@/components/date-time-inputs";
 import { Label, NumberInput, Stepper, TextArea, TextInput, Toggle } from "@/components/form-controls";
 import { buttonClass, inputClass } from "@/components/styles";
-import { ROOMS, roomHasFoyerOption } from "@/lib/events/form";
+import { ROOMS, VENUE_CAPACITY, roomHasFoyerOption } from "@/lib/events/form";
 import { emptyIntake, type IntakeInput } from "@/lib/events/intake";
 import { submitIntake, type IntakeResult } from "../actions";
 import { t, type Lang } from "../i18n";
@@ -18,8 +18,13 @@ export function IntakeForm({ token, lang }: { token: string; lang: Lang }) {
   const [status, setStatus] = useState<"idle" | "done" | "invalid" | "required" | "error">("idle");
   const [pending, start] = useTransition();
 
-  const set = <K extends keyof IntakeInput>(k: K, v: IntakeInput[K]) => setF((p) => ({ ...p, [k]: v }));
+  // Editing a field clears its "fix this" mark.
+  const set = <K extends keyof IntakeInput>(k: K, v: IntakeInput[K]) => {
+    setF((p) => ({ ...p, [k]: v }));
+    setBad((b) => (b.includes(k) ? b.filter((x) => x !== k) : b));
+  };
   const mark = (k: string) => (bad.includes(k) ? "border-danger!" : "");
+  const invalid = (k: string) => bad.includes(k) || undefined;
 
   if (status === "done") {
     return (
@@ -60,11 +65,11 @@ export function IntakeForm({ token, lang }: { token: string; lang: Lang }) {
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <Label htmlFor="cn">{tx.name} *</Label>
-            <TextInput id="cn" autoComplete="name" className={`${inputClass} ${mark("contactName")}`} value={f.contactName} onChange={(v) => set("contactName", v)} required />
+            <TextInput id="cn" autoComplete="name" className={`${inputClass} ${mark("contactName")}`} aria-invalid={invalid("contactName")} value={f.contactName} onChange={(v) => set("contactName", v)} required />
           </div>
           <div>
             <Label htmlFor="ce">{tx.email} *</Label>
-            <TextInput id="ce" type="email" autoComplete="email" className={`${inputClass} ${mark("contactEmail")}`} value={f.contactEmail} onChange={(v) => set("contactEmail", v)} required />
+            <TextInput id="ce" type="email" autoComplete="email" className={`${inputClass} ${mark("contactEmail")}`} aria-invalid={invalid("contactEmail")} value={f.contactEmail} onChange={(v) => set("contactEmail", v)} required />
           </div>
           <div>
             <Label htmlFor="cp">{tx.phone}</Label>
@@ -80,16 +85,16 @@ export function IntakeForm({ token, lang }: { token: string; lang: Lang }) {
       <Block title={tx.event}>
         <div>
           <Label htmlFor="ti">{tx.eventTitle} *</Label>
-          <TextInput id="ti" className={`${inputClass} ${mark("title")}`} value={f.title} onChange={(v) => set("title", v)} required />
+          <TextInput id="ti" className={`${inputClass} ${mark("title")}`} aria-invalid={invalid("title")} value={f.title} onChange={(v) => set("title", v)} required />
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="col-span-2 sm:col-span-1">
             <Label htmlFor="da">{tx.date} *</Label>
-            <DateInput id="da" inputClassName={mark("date")} value={f.date} onChange={(v) => set("date", v)} required />
+            <DateInput id="da" inputClassName={mark("date")} aria-invalid={invalid("date")} value={f.date} onChange={(v) => set("date", v)} required />
           </div>
           <div>
             <Label htmlFor="st">{tx.start} *</Label>
-            <TimeInput id="st" className={mark("startTime")} value={f.startTime} onChange={(v) => set("startTime", v)} required />
+            <TimeInput id="st" className={mark("startTime")} aria-invalid={invalid("startTime")} value={f.startTime} onChange={(v) => set("startTime", v)} required />
           </div>
           <div>
             <Label htmlFor="en">{tx.end}</Label>
@@ -133,8 +138,8 @@ export function IntakeForm({ token, lang }: { token: string; lang: Lang }) {
         <div className="grid grid-cols-2 gap-3">
           <div>
             <Label htmlFor="at">{tx.attendees}</Label>
-            <NumberInput id="at" max={149} value={f.expectedAttendees} onChange={(v) => set("expectedAttendees", v)} />
-            {(f.expectedAttendees ?? 0) > 149 && <p className="mt-1.5 text-xs text-danger">{tx.capacity}</p>}
+            <NumberInput id="at" max={VENUE_CAPACITY} value={f.expectedAttendees} onChange={(v) => set("expectedAttendees", v)} />
+            {(f.expectedAttendees ?? 0) > VENUE_CAPACITY && <p className="mt-1.5 text-xs text-danger">{tx.capacity}</p>}
           </div>
           <div>
             <Label htmlFor="he">{tx.helpers}</Label>
@@ -178,8 +183,8 @@ export function IntakeForm({ token, lang }: { token: string; lang: Lang }) {
         <div className="grid grid-cols-2 gap-3 pt-2">
           <div>
             <Label htmlFor="ch">{tx.chairs}</Label>
-            <NumberInput id="ch" max={149} value={f.chairs} onChange={(v) => set("chairs", v)} />
-            {(f.chairs ?? 0) > 149 && <p className="mt-1.5 text-xs text-danger">{tx.capacity}</p>}
+            <NumberInput id="ch" max={VENUE_CAPACITY} value={f.chairs} onChange={(v) => set("chairs", v)} />
+            {(f.chairs ?? 0) > VENUE_CAPACITY && <p className="mt-1.5 text-xs text-danger">{tx.capacity}</p>}
           </div>
           <div>
             <Label htmlFor="tb">{tx.tables}</Label>
@@ -199,7 +204,7 @@ export function IntakeForm({ token, lang }: { token: string; lang: Lang }) {
       </Block>
 
       <label className={`flex items-start gap-2.5 text-xs text-muted ${bad.includes("privacyAck") ? "text-danger" : ""}`}>
-        <input type="checkbox" className="mt-0.5 size-4 accent-current" checked={f.privacyAck === true} onChange={(e) => set("privacyAck", e.target.checked as true)} required />
+        <input type="checkbox" className="mt-0.5 size-4 accent-current" checked={f.privacyAck === true} aria-invalid={invalid("privacyAck")} onChange={(e) => set("privacyAck", e.target.checked as true)} required />
         <span>
           {tx.privacy}{" "}
           <Link href="/privatliv#arrangoerer" className="text-fg underline underline-offset-2" target="_blank">

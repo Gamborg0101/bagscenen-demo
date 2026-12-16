@@ -104,7 +104,7 @@ export function CoverageTimeline({
                 <div
                   key={g.key}
                   title={`Mangler ${g.need - g.have} ${formatRange(g.start, g.end)} (${g.have} af ${g.need})`}
-                  className="absolute top-1.5 h-3 rounded-sm bg-danger/80 text-center text-[9px] leading-3 text-bg"
+                  className="absolute top-1.5 h-3 rounded-sm bg-danger text-center text-[9px] leading-3 text-bg"
                   style={{ left: `${bar.left}%`, width: `${bar.width}%` }}
                 >
                   {bar.width > 6 ? `−${g.need - g.have}` : ""}

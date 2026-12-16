@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { inputClass } from "./styles";
 
 export function Label({ children, htmlFor }: { children: React.ReactNode; htmlFor?: string }) {
@@ -18,7 +19,7 @@ export function TextInput({
   React.InputHTMLAttributes<HTMLInputElement>,
   "value" | "onChange"
 >) {
-  return <input className={inputClass} value={value ?? ""} onChange={(e) => onChange(e.target.value)} {...props} />;
+  return <input className={`${inputClass} aria-invalid:border-danger`} value={value ?? ""} onChange={(e) => onChange(e.target.value)} {...props} />;
 }
 
 export function TextArea({
@@ -32,7 +33,7 @@ export function TextArea({
 >) {
   return (
     <textarea
-      className={`${inputClass} resize-y`}
+      className={`${inputClass} resize-y aria-invalid:border-danger`}
       rows={rows}
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value)}
@@ -130,15 +131,31 @@ export function Toggle({
   checked,
   onChange,
   hint,
+  id,
+  invalid,
+  describedBy,
 }: {
   label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   hint?: string;
+  /** For a form that moves focus to a refused field. */
+  id?: string;
+  /** Marks the box invalid and points it at its message (`describedBy`: the message's id). */
+  invalid?: boolean;
+  describedBy?: string;
 }) {
   return (
     <label className="flex cursor-pointer items-start gap-2.5 py-1">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 size-4 accent-current" />
+      <input
+        type="checkbox"
+        id={id}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        className="mt-0.5 size-4 accent-current"
+      />
       <span>
         {label}
         {hint && <span className="block text-xs text-muted">{hint}</span>}
@@ -147,27 +164,61 @@ export function Toggle({
   );
 }
 
+/** A radio group as buttons: one tab stop, arrow keys move the choice (as with native radios). */
 export function Segmented<T extends string>({
   options,
   value,
   onChange,
   label,
+  labelledBy,
+  invalid,
+  describedBy,
+  required,
 }: {
   options: readonly { value: T; label: string }[];
-  value: T;
+  value: T | null;
   onChange: (v: T) => void;
-  label: string;
-}) {
+  /** Marks the group invalid and points it at its message and hint (`describedBy`: their ids). */
+  invalid?: boolean;
+  describedBy?: string;
+  required?: boolean;
+} & ({ label: string; labelledBy?: never } | { labelledBy: string; label?: never })) {
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  const selected = options.findIndex((o) => o.value === value);
+  const tabStop = selected === -1 ? 0 : selected;
+
+  function onKeyDown(e: React.KeyboardEvent, index: number) {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!step || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return; // leave browser shortcuts (Alt+← is back) alone
+    e.preventDefault();
+    const next = (index + step + options.length) % options.length;
+    onChange(options[next].value);
+    buttons.current[next]?.focus();
+  }
+
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-1.5">
-      {options.map((o) => (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      aria-labelledby={labelledBy}
+      aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
+      aria-required={required || undefined}
+      className={`flex flex-wrap gap-1.5 ${invalid ? "rounded-md outline outline-offset-2 outline-danger" : ""}`}
+    >
+      {options.map((o, i) => (
         <button
           key={o.value}
+          ref={(el) => {
+            buttons.current[i] = el;
+          }}
           type="button"
           role="radio"
           aria-checked={value === o.value}
+          tabIndex={i === tabStop ? 0 : -1}
+          onKeyDown={(e) => onKeyDown(e, i)}
           onClick={() => onChange(o.value)}
-          className={`rounded-md border px-2.5 py-1.5 text-xs ${
+          className={`rounded-md border px-2.5 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg ${
             value === o.value ? "border-fg bg-fg text-bg" : "border-line text-muted hover:text-fg"
           }`}
         >

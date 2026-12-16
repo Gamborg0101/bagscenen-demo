@@ -10,14 +10,14 @@ import { formatDay, formatRange, formatStamp } from "@/lib/datetime";
 import { canEditPlans, canViewEvent } from "@/lib/events/access";
 import { planContentHash, planShareKey } from "@/lib/plan-share";
 import { qrSvg } from "@/lib/qr";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { appUrl } from "@/lib/url";
 import { setPlanShare } from "../actions";
 
 export const metadata = { title: "Kanalplan · Bagscenen" };
 
 export default async function PlanPage({ params }: { params: Promise<{ id: string; planId: string }> }) {
-  const user = await requireUser();
+  const user = await requireTeknik();
   const { id, planId } = await params;
   if (!z.cuid().safeParse(planId).success) notFound();
   const plan = await getPlan(planId);

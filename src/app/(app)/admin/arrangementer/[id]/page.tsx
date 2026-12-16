@@ -5,7 +5,9 @@ import type { InvitationStatus } from "@prisma/client";
 import { CoverageTimeline } from "@/components/coverage-timeline";
 import { EventSheet, Section } from "@/components/event-sheet";
 import { NotesLog } from "@/components/notes-log";
+import { addNote, deleteNote } from "@/app/(app)/arrangementer/actions";
 import { PlansSection } from "@/components/plans-section";
+import { LastChanged, SecEventDetails } from "@/components/sec-event-details";
 import { copySources, eventPlans } from "@/lib/channel-plan-queries";
 import { buttonClass } from "@/components/styles";
 import { toDateInput } from "@/lib/datetime";
@@ -15,8 +17,10 @@ import { describeAvailability } from "@/lib/events/format";
 import { getEventWithRelations } from "@/lib/events/queries";
 import { displayName, eventCoverage, initialAnswer, notesView, shiftOptions, staffingFrom, timelineHelpers } from "@/lib/events/view";
 import { isEventLocked } from "@/lib/events/response";
+import { KIND_LABEL } from "@/lib/sec-events/labels";
+import { linkedSecretaryEvent } from "@/lib/sec-events/teknik-view";
 import { ResponseForm } from "@/app/(app)/arrangementer/[id]/response-form";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { approvePartial, rejectPartial, removeInvitation } from "../actions";
 import { AddHelper } from "./add-helper";
 import { DeleteEvent } from "./delete-event";
@@ -29,7 +33,7 @@ const STATUS: Record<InvitationStatus, { label: string; className: string }> = {
 };
 
 export default async function AdminEventPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser("LEAD");
+  const user = await requireTeknik("LEAD");
   const { id } = await params;
   if (!z.cuid().safeParse(id).success) notFound();
   const event = await getEventWithRelations(id);
@@ -39,12 +43,14 @@ export default async function AdminEventPage({ params }: { params: Promise<{ id:
     eventInvitations(id),
     eventNotes(id),
     db.user.findMany({
-      where: { status: "ACTIVE", anonymizedAt: null },
+      where: { status: "ACTIVE", anonymizedAt: null, role: { not: "ADMINISTRATION" } },
       orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
       select: { id: true, firstName: true, lastName: true, role: true },
     }),
     eventPlans(id),
   ]);
+  // Coordinators only (this page needs LEAD): it holds the organiser's details.
+  const secretariat = await linkedSecretaryEvent(id);
   const sources = await copySources(user, id);
 
   const eventDay = toDateInput(event.startsAt);
@@ -108,10 +114,13 @@ export default async function AdminEventPage({ params }: { params: Promise<{ id:
                             {i.user.phone}
                           </a>
                         )}
-                        <form action={removeInvitation}>
-                          <input type="hidden" name="invitationId" value={i.id} />
-                          <button className="text-muted hover:text-danger">Fjern</button>
-                        </form>
+                        {/* A finished event is a record: the server refuses removals there too. */}
+                        {!isEventLocked(event) && (
+                          <form action={removeInvitation}>
+                            <input type="hidden" name="invitationId" value={i.id} />
+                            <button className="text-muted hover:text-danger">Fjern</button>
+                          </form>
+                        )}
                       </div>
                       {/* Only the coordinator changes shifts once a helper is on. */}
                       <div className="w-full">
@@ -160,7 +169,21 @@ export default async function AdminEventPage({ params }: { params: Promise<{ id:
         }
       >
         <PlansSection eventId={event.id} plans={plans} bands={event.bands} canEdit sources={sources} />
-        <NotesLog eventId={event.id} notes={notesView(notes, user)} canWrite />
+        <NotesLog add={addNote.bind(null, event.id)} remove={deleteNote} notes={notesView(notes, user)} canWrite />
+        {secretariat && (
+          <Section title="Sekretariat">
+            <div className="space-y-3">
+              <div>
+                <LastChanged event={secretariat} />
+                <p className="font-medium">
+                  {secretariat.title} <span className="text-xs font-normal text-muted">· {KIND_LABEL[secretariat.kind]}</span>
+                </p>
+                <p className="text-xs text-muted">Sekretariatets del af arrangementet: forplejning, økonomi og arrangør. Kun til læsning; sekretærerne retter den.</p>
+              </div>
+              <SecEventDetails e={secretariat} warn={false} headingLevel={3} />
+            </div>
+          </Section>
+        )}
       </EventSheet>
 
       <DeleteEvent eventId={event.id} title={event.title} isDraft={event.status === "DRAFT"} helperCount={invitations.length} />

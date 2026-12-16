@@ -6,10 +6,14 @@ import { describeAvailability } from "@/lib/events/format";
 import { staffingSummary } from "@/lib/events/view";
 import { formatEventRef } from "@/lib/events/ref";
 import { eventTimeWhere, isEventOver } from "@/lib/events/response";
-import { hasRole, requireUser } from "@/lib/session";
+import { redirect } from "next/navigation";
+import { homePath } from "@/lib/areas";
+import { hasRole, requireSignedIn } from "@/lib/session";
 
 export default async function DashboardPage() {
-  const user = await requireUser();
+  const user = await requireSignedIn();
+  // Secretaries have their own start page; everyone else gets the teknik dashboard.
+  if (user.role === "ADMINISTRATION") redirect(homePath(user.role));
 
   const invitations = await db.invitation.findMany({
     where: { userId: user.id, event: { status: { not: "DRAFT" } } },
@@ -78,7 +82,7 @@ async function OpenEvents({ userId }: { userId: string }) {
                     <p>{formatRange(e.startsAt, e.endsAt)}</p>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{e.title}</p>
+                    <p className="line-clamp-2 font-medium break-words">{e.title}</p>
                     <p className="truncate text-xs text-muted">{[formatEventRef(e), e.location].filter(Boolean).join(" · ")}</p>
                   </div>
                   <span className="self-center text-right text-xs">
@@ -122,7 +126,7 @@ async function CoordinatorOverview() {
                     <p>{formatRange(e.startsAt, e.endsAt)}</p>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{e.title}</p>
+                    <p className="line-clamp-2 font-medium break-words">{e.title}</p>
                     <p className="truncate text-xs text-muted">{[formatEventRef(e), e.location].filter(Boolean).join(" · ")}</p>
                   </div>
                   <span className="self-center text-right text-xs">
@@ -172,7 +176,7 @@ function List({ title, items, empty, muted }: { title: string; items: Item[]; em
                     <p>{formatRange(e.startsAt, e.endsAt)}</p>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className={`truncate font-medium ${e.status === "CANCELLED" ? "line-through" : ""}`}>{e.title}</p>
+                    <p className={`line-clamp-2 font-medium break-words ${e.status === "CANCELLED" ? "line-through" : ""}`}>{e.title}</p>
                     <p className="truncate text-xs text-muted">
                       {e.status === "CANCELLED" ? <span className="text-danger">Aflyst</span> : mine ? <span className="text-fg">{mine}</span> : e.location}
                     </p>

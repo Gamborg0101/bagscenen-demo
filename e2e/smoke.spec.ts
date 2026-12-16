@@ -39,7 +39,7 @@ test("security headers are set", async ({ request }) => {
 });
 
 test("protected pages and endpoints refuse anonymous access", async ({ request }) => {
-  for (const path of ["/", "/admin/arrangementer", "/admin/brugere", "/admin/log", "/profil", "/profil/mine-data", "/arrangementer/cabc123def456ghi789jkl0mn"]) {
+  for (const path of ["/", "/admin/arrangementer", "/admin/brugere", "/admin/log", "/profil", "/profil/mine-data", "/arrangementer/cabc123def456ghi789jkl0mn", "/administration/bestillinger"]) {
     const res = await request.get(path, { maxRedirects: 0 });
     expect(res.status(), path).toBe(307);
     expect(res.headers()["location"], path).toContain("/login");

@@ -4,7 +4,7 @@ import { buttonClass } from "@/components/styles";
 import { formatShortDay, formatStamp } from "@/lib/datetime";
 import { db } from "@/lib/db";
 import { intakeSchema } from "@/lib/events/intake";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { archiveRequest } from "./actions";
 import { RequestLinkForm } from "./request-link-form";
 
@@ -18,7 +18,7 @@ const STATUS_LABEL: Record<RequestStatus, string> = {
 };
 
 export default async function RequestsPage() {
-  await requireUser("LEAD");
+  await requireTeknik("LEAD");
   const requests = await db.eventRequest.findMany({ orderBy: { createdAt: "desc" }, take: 200 });
 
   const submitted = requests.filter((r) => r.status === "SUBMITTED");

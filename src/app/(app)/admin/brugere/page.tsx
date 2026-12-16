@@ -1,22 +1,23 @@
-import type { Role, User } from "@prisma/client";
+import type { User } from "@prisma/client";
 import { buttonClass } from "@/components/styles";
 import { db } from "@/lib/db";
 import { canManageUser } from "@/lib/permissions";
-import { requireUser, type CurrentUser } from "@/lib/session";
+import { ROLE_LABEL } from "@/lib/roles";
+import { requireTeknik, type CurrentUser } from "@/lib/session";
 import { approveUser, eraseUser, rejectUser, setUserStatus } from "./actions";
 import { ResetLinkButton } from "./reset-link-button";
 import { RoleSelect } from "./role-select";
 
 export const metadata = { title: "Brugere · Bagscenen" };
 
-const ROLE_LABEL: Record<Role, string> = { ADMIN: "Admin", LEAD: "Tovholder", HELPER: "Medhjælper" };
-
 type Row = Pick<User, "id" | "firstName" | "lastName" | "email" | "phone" | "role" | "status">;
 
 export default async function UsersPage() {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
+  const isAdmin = actor.role === "ADMIN";
   const users = await db.user.findMany({
-    where: { anonymizedAt: null },
+    // Tovholdere work in teknik: they don't see the secretaries, and only ADMIN approves signups.
+    where: { anonymizedAt: null, ...(isAdmin ? {} : { role: { not: "ADMINISTRATION" }, status: { not: "PENDING" } }) },
     orderBy: [{ firstName: "asc" }, { lastName: "asc" }],
     select: { id: true, firstName: true, lastName: true, email: true, phone: true, role: true, status: true },
   });
@@ -29,20 +30,30 @@ export default async function UsersPage() {
     <div className="space-y-10">
       <div className="space-y-3">
         <h1 className="text-xl font-semibold tracking-tight">Brugere</h1>
-        <dl className="grid gap-x-3 gap-y-1.5 rounded-lg border border-line p-3 text-sm sm:grid-cols-[auto_1fr]">
-          <dt className="font-medium">Medhjælper</dt>
-          <dd className="text-muted">Ser kommende arrangementer, tager vagter eller siger “kan ikke”, og kan redigere kanalplaner på de arrangementer, de er på.</dd>
-          <dt className="font-medium">Tovholder</dt>
-          <dd className="text-muted">Som medhjælper, og kan desuden oprette og redigere arrangementer og bestillinger, sætte folk på vagter, godkende nye brugere og lave nulstillingslinks.</dd>
-          <dt className="font-medium">Admin</dt>
-          <dd className="text-muted">Som tovholder, og kan desuden ændre roller, se loggen og slette deaktiverede brugeres data.</dd>
-        </dl>
+        <details className="rounded-lg border border-line text-sm">
+          <summary className="cursor-pointer px-3 py-2 text-muted hover:text-fg">Hvad kan de forskellige roller?</summary>
+          <dl className="grid gap-x-3 gap-y-1.5 px-3 pb-3 sm:grid-cols-[auto_1fr]">
+            <dt className="font-medium">Medhjælper</dt>
+            <dd className="text-muted">Ser kommende arrangementer, tager vagter eller siger “kan ikke”, og kan redigere kanalplaner på de arrangementer, de er på.</dd>
+            <dt className="font-medium">Tovholder</dt>
+            <dd className="text-muted">Som medhjælper, og kan desuden oprette og redigere arrangementer og bestillinger, sætte folk på vagter og lave nulstillingslinks til medhjælpere.</dd>
+            <dt className="font-medium">Administration</dt>
+            <dd className="text-muted">Afdelingssekretærer. Ser computerbestillinger til nye medarbejdere og sekretariatets egne arrangementer — ikke teknikkens arrangementer eller vagter.</dd>
+            <dt className="font-medium">Admin</dt>
+            <dd className="text-muted">Ser begge dele, godkender nye brugere og vælger, om de hører til teknik eller administration, ændrer roller, ser loggen og sletter deaktiverede brugeres data.</dd>
+          </dl>
+        </details>
       </div>
 
+      {isAdmin && (
       <Section title="Afventer godkendelse" count={pending.length} empty="Ingen nye tilmeldinger.">
         {pending.map((u) => (
           <UserRow key={u.id} user={u}>
             <IdForm action={approveUser} userId={u.id}>
+              <select name="area" defaultValue="teknik" aria-label="Område" className="rounded-md border border-line bg-bg px-2 py-1.5 text-xs">
+                <option value="teknik">Teknik (medhjælper)</option>
+                <option value="administration">Administration</option>
+              </select>
               <button className={buttonClass("primary", "sm")}>Godkend</button>
             </IdForm>
             <IdForm action={rejectUser} userId={u.id}>
@@ -51,6 +62,7 @@ export default async function UsersPage() {
           </UserRow>
         ))}
       </Section>
+      )}
 
       <Section title="Aktive" count={active.length} empty="Ingen aktive brugere.">
         {active.map((u) => (
@@ -91,7 +103,7 @@ function ManageActions({ actor, user }: { actor: CurrentUser; user: Row }) {
   return (
     <>
       {actor.role === "ADMIN" && (
-        <RoleSelect userId={user.id} role={user.role} />
+        <RoleSelect userId={user.id} role={user.role} name={`${user.firstName} ${user.lastName}`} />
       )}
       <ResetLinkButton userId={user.id} />
       <IdForm action={setUserStatus} userId={user.id}>

@@ -15,9 +15,10 @@ datasource db {
 // ---------- Users & auth ----------
 
 enum Role {
-  ADMIN
-  LEAD
-  HELPER
+  ADMIN // both areas
+  LEAD // teknik
+  HELPER // teknik
+  ADMINISTRATION // department secretaries: the administration area only
 }
 
 enum UserStatus {
@@ -48,6 +49,11 @@ model User {
   auditLogs     AuditLog[]
   eventNotes    EventNote[]
   eventRequests EventRequest[]
+  orders        ComputerOrder[]
+  orderNotes    ComputerOrderNote[]
+  shopHelperTokens ShopHelperToken[]
+  secretaryEventsCreated SecretaryEvent[] @relation("SecretaryEventCreatedBy")
+  secretaryEventsUpdated SecretaryEvent[] @relation("SecretaryEventUpdatedBy")
 }
 
 model PasswordResetToken {
@@ -168,6 +174,7 @@ model Event {
   notes        EventNote[]
   request      EventRequest?
   channelPlans ChannelPlan[]
+  secretaryEvent SecretaryEvent? // the secretaries' side of the same event (catering, organiser), if linked
 
   @@unique([refYear, refNumber])
   @@index([startsAt])
@@ -408,6 +415,95 @@ model EventRequest {
   @@index([status, createdAt])
 }
 
+// ---------- Computer orders (administration area) ----------
+
+enum Platform {
+  PC
+  MAC
+  ANY
+}
+
+// One product in the IT webshop. The shopping-list rules (src/lib/orders/shopping-list.ts) refer to items by code.
+model CatalogItem {
+  id             String    @id @default(cuid())
+  code           String    @unique
+  category       String
+  platform       Platform
+  webshopName    String
+  webshopPath    String? // the product's page in the webshop, e.g. "/hp-usb-c-dock-g6" (the base URL is ORG.itShopUrl)
+  option         String? // what to pick in the webshop, as the shop names it, e.g. "Length: 2M"
+  included       String? // what comes in the box, e.g. "Charger included" (not a choice)
+  noDeliveryDate Boolean   @default(false) // the shop has no delivery date: noted on orders, never recommended
+  unitPriceOre   Int // excl. VAT, in øre
+  active         Boolean   @default(true)
+  priceCheckedAt DateTime? // when the price was last checked against the webshop (by ADMIN, or by the shop helper)
+  helperFlag     String? // what the shop helper couldn't settle on its own (a big price change, a missing option); cleared on save
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+}
+
+enum OrderStatus {
+  DRAFT
+  SUBMITTED // ready to order in the webshop
+  ORDERED
+  DELIVERED
+  CANCELLED
+  CLOSED // closed by retention: still open RETENTION.staleOrderDays after the start date
+}
+
+// Equipment for a new employee. Holds personal data about the employee (name, employee id, email,
+// department, start date) and a free-text comment: cleared by retention (RETENTION.orderPersonalDataDays
+// after it closes; open orders are closed RETENTION.staleOrderDays after the start date, stale drafts deleted).
+// A draft may be half-answered: then derived is null and it has no lines.
+model ComputerOrder {
+  id            String      @id @default(cuid())
+  status        OrderStatus @default(DRAFT)
+  createdById   String?
+  employeeName  String?
+  employeeId    String?
+  employeeEmail String?
+  department    String?
+  startDate     DateTime?   @db.Date
+  comments      String?
+  macApprovedBy String? // the department head who approved a MacBook (name snapshot; personal data, cleared with the rest)
+  answers       Json // the answers (no personal data): as given while incomplete, normalised once complete
+  derived       Json? // computer, platform, monitors kept/new, dock … once the answers are complete; null = not yet
+  notes         String[] // "Vær opmærksom på" as shown when the order was saved
+  approvals     String[]
+  totalOre      Int
+  closedAt      DateTime? // when it became DELIVERED, CANCELLED or CLOSED (drives retention)
+  anonymizedAt  DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  createdBy  User?               @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  lines      ComputerOrderLine[]
+  orderNotes ComputerOrderNote[]
+
+  @@index([createdById, createdAt])
+  @@index([status, closedAt])
+}
+
+// A snapshot of one shopping-list line: catalog changes never alter an order that was saved.
+model ComputerOrderLine {
+  id           String  @id @default(cuid())
+  orderId      String
+  sortKey      Int
+  code         String
+  webshopName  String
+  option       String?
+  included     String?
+  quantity     Int
+  unitPriceOre Int
+  lineTotalOre Int
+  reason       String
+  shopCheckedAt DateTime? // ticked "Lagt i kurv" while ordering in the webshop, so a colleague sees the progress
+
+  order ComputerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
 // ---------- Audit ----------
 
 model AuditLog {
@@ -421,4 +517,133 @@ model AuditLog {
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([createdAt])
+}
+
+// Server errors, for ADMIN on the log page (no email service). No personal data: the route pattern
+// (never the URL with ids) and a scrubbed, shortened message. Deleted after RETENTION.errorDays.
+model ErrorEvent {
+  id        String    @id @default(cuid())
+  createdAt DateTime  @default(now())
+  digest    String? // shown to the user as "fejlkode", so a report can be matched
+  kind      String // render | route | action | middleware
+  path      String // route pattern, e.g. /administration/bestillinger/[id]
+  name      String
+  message   String
+  seenAt    DateTime?
+
+  @@index([createdAt])
+}
+
+// Notes on a computer order, like the notes on an event ("bestilt 3/12, mangler skærm").
+// Free text, so it may hold personal data: deleted when the order's personal data is cleared.
+model ComputerOrderNote {
+  id        String   @id @default(cuid())
+  orderId   String
+  authorId  String?
+  body      String
+  createdAt DateTime @default(now())
+
+  order  ComputerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  author User?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+}
+
+// Department heads who can approve a MacBook; ADMIN keeps the list (name only).
+model DepartmentHead {
+  id         String   @id @default(cuid())
+  name       String
+  department String?
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+}
+
+// ADMIN's key for the price check (scripts/price-check.sh, /api/hjaelper/*). Only the SHA-256 hash is stored;
+// the key is shown once.
+model ShopHelperToken {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([userId])
+}
+
+enum SecretaryEventKind {
+  PHD_FORSVAR
+  RECEPTION
+  FORELAESNING
+  KONFERENCE
+  SEMINAR
+  FEST
+  ANDET
+}
+
+enum SecretaryEventFunding {
+  INSTITUT
+  AFDELING
+  FORSKNINGSPROGRAM
+  EKSTERN
+  ANDET
+}
+
+enum SecretaryDrinksBy {
+  ARRANGOER
+  SEKRETARIAT
+}
+
+enum SecretaryEventAudience {
+  ALLE
+  INVITEREDE
+}
+
+// An event the department secretaries arrange (PhD defence, reception, lecture, …), filled in from a talk with
+// the organiser. Shared by every secretary, like computer orders. Separate from teknik's Event.
+// Personal data: organiserName/Email/Phone, signs and comment, cleared RETENTION.eventPersonalDataDays after the event.
+model SecretaryEvent {
+  id             String                  @id @default(cuid())
+  title          String
+  kind           SecretaryEventKind
+  startsAt       DateTime
+  endsAt         DateTime?
+  location       String?
+  organiserName  String?
+  organiserEmail String?
+  organiserPhone String?
+  guests         Int?
+  coffee         Boolean                 @default(false)
+  coffeeAt       String? // "HH:MM", Copenhagen
+  funding        SecretaryEventFunding?
+  fundingNote    String?
+  approved       Boolean                 @default(false) // the funding is approved
+  helperSetupAt  String? // "HH:MM": when a student helper should set up; null = no set-up help
+  helperCleanup  Boolean                 @default(false)
+  // "Mere" (less common)
+  food           String[] // keys of FOOD_LABEL
+  drinks         String[] // keys of DRINK_LABEL
+  drinksBy       SecretaryDrinksBy?
+  budgetKr       Int?
+  signs          String? // text for signs (may name people)
+  posters        Int? // A3 posters
+  doorsOpenUntil String? // "HH:MM"
+  audience       SecretaryEventAudience?
+  comment        String?
+  anonymizedAt   DateTime? // personal data cleared by retention
+  // The teknik side of the same event (1:1). Secretaries read a summary of it, coordinators read this row: the one
+  // cross-area exception (src/lib/sec-events/teknik-view.ts).
+  eventId        String?                 @unique
+  createdById    String?
+  updatedById    String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  createdBy User? @relation("SecretaryEventCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User? @relation("SecretaryEventUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  event     Event? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+
+  @@index([startsAt])
 }

@@ -7,14 +7,15 @@ import { changePassword, deleteOwnAccount, updateProfile, type ProfileState } fr
 export function ProfileForm({ firstName, lastName, phone }: { firstName: string; lastName: string; phone: string }) {
   const [state, action] = useActionState<ProfileState, FormData>(updateProfile, {});
   const err = state.fieldErrors ?? {};
+  const v = state.values ?? {};
   return (
     <form action={action} className="space-y-3">
       <FormMessage error={state.error} success={state.ok} />
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Fornavn" name="firstName" defaultValue={firstName} required error={err.firstName} />
-        <Field label="Efternavn" name="lastName" defaultValue={lastName} required error={err.lastName} />
+        <Field label="Fornavn" name="firstName" defaultValue={v.firstName ?? firstName} required error={err.firstName} />
+        <Field label="Efternavn" name="lastName" defaultValue={v.lastName ?? lastName} required error={err.lastName} />
       </div>
-      <Field label="Telefon" name="phone" type="tel" defaultValue={phone} required error={err.phone} />
+      <Field label="Telefon" name="phone" type="tel" defaultValue={v.phone ?? phone} required error={err.phone} />
       <SubmitButton>Gem</SubmitButton>
     </form>
   );

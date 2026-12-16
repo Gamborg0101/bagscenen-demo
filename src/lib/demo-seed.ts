@@ -9,6 +9,8 @@ import { DEMO_USERS } from "./demo-users";
 import { emptyIntake, intakeSchema } from "./events/intake";
 import { eventRefYear } from "./events/ref";
 import { ORG } from "./org";
+import { completeAnswers, emptyAnswers, type AnswersInput } from "./orders/answers";
+import { buildShoppingList } from "./orders/shopping-list";
 
 const TABLES = [
   "Availability",
@@ -21,6 +23,12 @@ const TABLES = [
   "ChannelPlan",
   "EventRequest",
   "Event",
+  "SecretaryEvent",
+  "ComputerOrderNote",
+  "ComputerOrderLine",
+  "ComputerOrder",
+  "DepartmentHead",
+  "ErrorEvent",
   "PasswordResetToken",
   "AuditLog",
   "AuthAttempt",
@@ -50,6 +58,9 @@ export async function resetDemoData(db: PrismaClient, opts: { allowOutsideDemo?:
   });
   const you = await db.user.create({
     data: { id: DEMO_USERS.helper.id, firstName: "Demo", lastName: "Medhjælper", email: mail("demo.medhjaelper"), phone: "20000002", passwordHash, role: "HELPER", status: "ACTIVE" },
+  });
+  await db.user.create({
+    data: { id: DEMO_USERS.administration.id, firstName: "Demo", lastName: "Sekretær", email: mail("demo.sekretaer"), phone: "20000003", passwordHash, role: "ADMINISTRATION", status: "ACTIVE" },
   });
   const h: Record<(typeof HELPERS)[number]["key"], string> = {} as never;
   for (const x of HELPERS) {
@@ -299,6 +310,122 @@ export async function resetDemoData(db: PrismaClient, opts: { allowOutsideDemo?:
       data: intake,
       createdById: coordinator.id,
     },
+  });
+
+  await seedOrders(db, DEMO_USERS.administration.id);
+  await seedSecretaryEvents(db, DEMO_USERS.administration.id, lecture.id);
+}
+
+/**
+ * Three events for the demo secretary: a PhD defence soon (catering warning), a reception, and the secretaries'
+ * side of teknik's guest lecture (linked, so both areas see each other's plans).
+ */
+async function seedSecretaryEvents(db: PrismaClient, createdById: string, lectureId: string) {
+  const at = (days: number, time: string) => zonedToUtc(addDays(toDateInput(new Date()), days), time);
+  const by = { createdById, updatedById: createdById };
+  await db.secretaryEvent.create({
+    data: {
+      ...by,
+      title: "Ph.d.-forsvar: Lyd i byrummet",
+      kind: "PHD_FORSVAR",
+      startsAt: at(4, "13:00"),
+      endsAt: at(4, "16:00"),
+      location: "Auditorium 1",
+      organiserName: "Mette Eksempel",
+      organiserEmail: mail("mette.eksempel"),
+      organiserPhone: "20000031",
+      guests: 40,
+      coffee: true,
+      coffeeAt: "15:00",
+      funding: "INSTITUT",
+      approved: true,
+      helperSetupAt: "12:30",
+      helperCleanup: true,
+      food: ["KAGE"],
+      budgetKr: 1500,
+      posters: 8,
+      signs: "Ph.d.-forsvar → Auditorium 1",
+      audience: "ALLE",
+    },
+  });
+  await db.secretaryEvent.create({
+    data: {
+      ...by,
+      title: "Reception for nyt forskningscenter",
+      kind: "RECEPTION",
+      startsAt: at(18, "15:00"),
+      endsAt: at(18, "17:00"),
+      location: "Foyeren",
+      organiserName: "Kasper Prøve",
+      organiserEmail: mail("kasper.proeve"),
+      guests: 80,
+      funding: "FORSKNINGSPROGRAM",
+      fundingNote: "Centerets driftsmidler",
+      helperSetupAt: "14:30",
+      food: ["RECEPTION"],
+      drinks: ["VIN", "BOBLER", "VAND"],
+      drinksBy: "SEKRETARIAT",
+      budgetKr: 6000,
+      audience: "INVITEREDE",
+      comment: "Blomster til talerpulten.",
+    },
+  });
+  await db.secretaryEvent.create({
+    data: {
+      ...by,
+      eventId: lectureId,
+      title: "Gæsteforelæsning og reception",
+      kind: "FORELAESNING",
+      startsAt: at(6, "14:00"),
+      endsAt: at(6, "17:00"),
+      location: "Lille sal",
+      coffee: true,
+      coffeeAt: "13:45",
+      drinks: ["VIN", "VAND"],
+      drinksBy: "SEKRETARIAT",
+      funding: "AFDELING",
+      approved: true,
+      organiserName: "Ida Demo",
+      organiserPhone: "20000033",
+      guests: 60,
+      audience: "ALLE",
+      posters: 4,
+    },
+  });
+}
+
+/** Three computer orders for the demo secretary: ready to order, a half-answered draft, and a delivered one. */
+async function seedOrders(db: PrismaClient, createdById: string) {
+  const catalog = await db.catalogItem.findMany();
+  const head = await db.departmentHead.create({ data: { name: "Lone Eksempel", department: "Institut for Eksempler" } });
+  await db.departmentHead.create({ data: { name: "Per Prøve", department: "Institut for Demonstrationer" } });
+  const day = (n: number) => new Date(`${addDays(toDateInput(new Date()), n)}T00:00:00Z`);
+  const full = async (status: "SUBMITTED" | "DELIVERED", name: string, input: AnswersInput, startInDays: number) => {
+    const answers = completeAnswers(input).answers!;
+    const list = buildShoppingList(answers, catalog);
+    await db.computerOrder.create({
+      data: {
+        status,
+        createdById,
+        employeeName: name,
+        employeeId: ORG.employeeIdExample,
+        department: "Institut for Eksempler",
+        startDate: day(startInDays),
+        answers,
+        macApprovedBy: answers.macApproverId ? head.name : null,
+        derived: list.derived,
+        notes: list.notes,
+        approvals: list.approvals,
+        totalOre: list.totalOre,
+        closedAt: status === "DELIVERED" ? day(-5) : null,
+        lines: { create: list.lines.map(({ available: _a, ...l }, sortKey) => ({ ...l, sortKey })) }, // eslint-disable-line @typescript-eslint/no-unused-vars
+      },
+    });
+  };
+  await full("SUBMITTED", "Maja Eksempel", { ...emptyAnswers, deskHasComputer: false, requestedComputer: "MACBOOK", macApproved: true, macApproverId: head.id, macModel: "MAC_PRO14", deskMonitors: 1, deskDock: false, deskKbm: false, monitorsWanted: 2, kbm: "STANDARD" }, 21);
+  await full("DELIVERED", "Jonas Prøve", { ...emptyAnswers, deskHasComputer: false, requestedComputer: "PC_LAPTOP", pcModel: "PC_STD14", deskMonitors: 2, deskDock: true, deskKbm: true, monitorsWanted: 2 }, -10);
+  await db.computerOrder.create({
+    data: { status: "DRAFT", createdById, employeeName: "Sofie Kladde", answers: { ...emptyAnswers, deskHasComputer: true }, notes: [], approvals: [], totalOre: 0 },
   });
 }
 

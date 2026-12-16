@@ -1,8 +1,10 @@
+import { buttonClass } from "@/components/styles";
 import { formatStamp } from "@/lib/datetime";
 import { db } from "@/lib/db";
 import { displayName } from "@/lib/events/view";
 import { RETENTION } from "@/lib/retention";
-import { requireUser } from "@/lib/session";
+import { requireAdmin } from "@/lib/session";
+import { markErrorsSeen } from "./actions";
 import { RetentionButton } from "./retention-button";
 
 export const metadata = { title: "Log · Bagscenen" };
@@ -25,6 +27,9 @@ const ACTION_LABEL: Record<string, string> = {
   "user.role.admin": "Gjorde til admin",
   "user.role.lead": "Gjorde til tovholder",
   "user.role.helper": "Gjorde til medhjælper",
+  "user.role.administration": "Gjorde til administration",
+  "user.area.administration": "Flyttede til administration",
+  "user.area.teknik": "Flyttede til teknik",
   "event.create": "Oprettede arrangement",
   "event.update": "Redigerede arrangement",
   "event.delete": "Slettede kladde",
@@ -48,11 +53,34 @@ const ACTION_LABEL: Record<string, string> = {
   "plan.share.off": "Slog deling af kanalplan fra",
   "techrider.upload": "Uploadede techrider",
   "techrider.delete": "Fjernede techrider",
+  "order.create": "Oprettede computerbestilling",
+  "order.update": "Rettede computerbestilling",
+  "order.status.draft": "Satte computerbestilling tilbage til kladde",
+  "order.status.submitted": "Computerbestilling klar til bestilling",
+  "order.status.ordered": "Markerede computerbestilling som bestilt",
+  "order.status.delivered": "Markerede computerbestilling som leveret",
+  "order.status.cancelled": "Annullerede computerbestilling",
   "retention.run": "Automatisk oprydning",
+  "errors.seen": "Markerede fejl som set",
+  "catalog.update": "Opdaterede katalogpris",
+  "catalog.helper.prices": "Pristjekket tjekkede priserne",
+  "shopHelper.token.create": "Lavede en nøgle til pristjekket",
+  "shopHelper.token.revoke": "Tilbagekaldte en nøgle til pristjekket",
+  "order.note.add": "Skrev en note på en computerbestilling",
+  "order.note.delete": "Slettede en note på en computerbestilling",
+  "secEvent.create": "Oprettede et sekretariatsarrangement",
+  "secEvent.update": "Rettede et sekretariatsarrangement",
+  "secEvent.link": "Koblede et sekretariatsarrangement til teknik",
+  "secEvent.unlink": "Fjernede koblingen mellem sekretariat og teknik",
+  "departmentHead.add": "Tilføjede en afdelingsleder",
+  "departmentHead.update": "Rettede en afdelingsleder",
+  "departmentHead.delete": "Slettede en afdelingsleder",
 };
 
 export default async function AuditLogPage() {
-  await requireUser("ADMIN");
+  await requireAdmin();
+  const errors = await db.errorEvent.findMany({ orderBy: { createdAt: "desc" }, take: 50 });
+  const unseen = errors.filter((e) => !e.seenAt).length;
   const entries = await db.auditLog.findMany({
     orderBy: { createdAt: "desc" },
     take: 300,
@@ -68,6 +96,43 @@ export default async function AuditLogPage() {
           handlede.
         </p>
       </div>
+
+      <section className="space-y-2" aria-labelledby="errors-title">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 id="errors-title" className="text-xs font-medium tracking-wide text-muted uppercase">
+            Fejl i appen {unseen > 0 && <span className="text-danger">· {unseen} nye</span>}
+          </h2>
+          {unseen > 0 && (
+            <form action={markErrorsSeen} className="ml-auto">
+              <button className={buttonClass("secondary", "sm")}>Markér alle som set</button>
+            </form>
+          )}
+        </div>
+        <p className="text-xs text-muted">
+          Fejl på serveren, gemt i {RETENTION.errorDays} dage uden personoplysninger. Når en bruger sender dig en fejlkode, står
+          den her.
+        </p>
+        {errors.length === 0 ? (
+          <p className="text-xs text-muted">Ingen fejl.</p>
+        ) : (
+          <ul className="divide-y divide-line border-y border-line">
+            {errors.map((e) => (
+              <li key={e.id} className={`space-y-0.5 py-2 text-xs ${e.seenAt ? "text-muted" : ""}`}>
+                <p className="flex flex-wrap gap-x-3">
+                  <span className="tabular-nums">{formatStamp(e.createdAt)}</span>
+                  <span className="font-medium">{e.path}</span>
+                  <span>{e.kind}</span>
+                  {e.digest && <span className="font-mono">fejlkode {e.digest}</span>}
+                  {!e.seenAt && <span className="text-danger">ny</span>}
+                </p>
+                <p className="font-mono break-all">
+                  {e.name}: {e.message}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section className="space-y-2">
         <h2 className="text-xs font-medium tracking-wide text-muted uppercase">Oprydning</h2>

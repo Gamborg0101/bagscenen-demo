@@ -6,11 +6,11 @@ import { formatDay, formatStamp } from "@/lib/datetime";
 import { db } from "@/lib/db";
 import { intakeSchema } from "@/lib/events/intake";
 import { EVENT_TYPE_LABEL, LIGHTING_LABEL } from "@/lib/events/labels";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { archiveRequest } from "../actions";
 
 export default async function RequestPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireUser("LEAD");
+  await requireTeknik("LEAD");
   const { id } = await params;
   if (!z.cuid().safeParse(id).success) notFound();
   const request = await db.eventRequest.findUnique({ where: { id } });

@@ -15,6 +15,9 @@ export function NewPlanForm({ eventId, hasEventPlan, sources }: { eventId: strin
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<"EVENT" | "BAND">(hasEventPlan ? "BAND" : "EVENT");
   const [mixer, setMixer] = useState<Mixer>("SQ7");
+  // Controlled, because React resets an uncontrolled form after every action, also one that returns an error.
+  const [name, setName] = useState("");
+  const [copyFrom, setCopyFrom] = useState("");
 
   if (!open) {
     return (
@@ -40,7 +43,7 @@ export function NewPlanForm({ eventId, hasEventPlan, sources }: { eventId: strin
           ]}
         />
       )}
-      {kind === "BAND" && <input name="name" maxLength={120} placeholder="Bandets navn" aria-label="Bandets navn" className={inputClass} />}
+      {kind === "BAND" && <input name="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Bandets navn" aria-label="Bandets navn" className={inputClass} />}
       <div>
         <p className="mb-1 text-xs text-muted">Mixer</p>
         <Segmented label="Mixer" value={mixer} onChange={setMixer} options={(Object.keys(MIXERS) as Mixer[]).map((m) => ({ value: m, label: m === "MACKIE" ? "Mackie" : m }))} />
@@ -48,7 +51,7 @@ export function NewPlanForm({ eventId, hasEventPlan, sources }: { eventId: strin
       {sources.length > 0 && (
         <div>
           <p className="mb-1 text-xs text-muted">Start fra en tidligere plan (valgfri)</p>
-          <select name="copyFrom" aria-label="Kopiér fra tidligere plan" className={inputClass} defaultValue="">
+          <select name="copyFrom" aria-label="Kopiér fra tidligere plan" className={inputClass} value={copyFrom} onChange={(e) => setCopyFrom(e.target.value)}>
             <option value="">Tom plan</option>
             {sources.map((s) => (
               <option key={s.id} value={s.id}>
@@ -59,7 +62,11 @@ export function NewPlanForm({ eventId, hasEventPlan, sources }: { eventId: strin
           <p className="mt-1 text-xs text-muted">Kanaler og mixer kopieres. Bandets navn kan stå tomt, så bruges det fra planen.</p>
         </div>
       )}
-      {state.error && <p className="text-xs text-danger">{state.error}</p>}
+      {state.error && (
+        <p role="alert" className="text-xs text-danger">
+          {state.error}
+        </p>
+      )}
       <div className="flex gap-2">
         <SubmitButton>Opret</SubmitButton>
         <button type="button" className={buttonClass("secondary")} onClick={() => setOpen(false)}>

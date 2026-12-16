@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useRef, useState, useTransition } from "react";
 import type { InvitationStatus, PartialApproval } from "@prisma/client";
-import { DateInput, TimeInput } from "@/components/date-time-inputs";
+import { DateInput, firstInvalidTime, TimeInput } from "@/components/date-time-inputs";
 import { Label, TextArea } from "@/components/form-controls";
 import { buttonClass } from "@/components/styles";
 import type { ResponseInput } from "@/lib/events/response";
@@ -20,6 +20,8 @@ export type ShiftOption = {
 };
 type Pick = { id: string; date: string | null; start: string | null };
 type WindowRow = ResponseInput["windows"][number];
+/** A window row in the editor, with a client-only key so removing a row doesn't shift the others' inputs. */
+type WindowState = WindowRow & { key: number };
 
 type Props = {
   eventId: string;
@@ -41,19 +43,39 @@ type Props = {
 export function ResponseForm(p: Props) {
   const [editing, setEditing] = useState(false);
   const [picks, setPicks] = useState<Pick[]>(p.initial.picks);
-  const [windows, setWindows] = useState<WindowRow[]>(p.initial.windows);
+  const [windows, setWindows] = useState<WindowState[]>([]);
   const [showWindows, setShowWindows] = useState(p.initial.windows.length > 0);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string>();
   const [pending, start] = useTransition();
+  const nextKey = useRef(0);
+  const editor = useRef<HTMLDivElement>(null);
+
+  // The editor always starts from the saved answer, so "Annullér" discards edits and a helper who
+  // declined meanwhile doesn't get the old shifts back.
+  function openEditor() {
+    setPicks(p.initial.picks);
+    setWindows(p.initial.windows.map((w) => ({ ...w, key: nextKey.current++ })));
+    setShowWindows(p.initial.windows.length > 0);
+    setReason("");
+    setError(undefined);
+    setEditing(true);
+  }
 
   function send(status: "ACCEPTED" | "DECLINED") {
     setError(undefined);
+    // A time that couldn't be read would otherwise be sent as empty (and an own time window dropped).
+    const badTime = status === "ACCEPTED" ? firstInvalidTime(editor.current) : null;
+    if (badTime) {
+      setError("Et tidspunkt kan ikke læses. Skriv det som tt:mm.");
+      badTime.focus();
+      return;
+    }
     start(async () => {
       const answer = {
         status,
         shifts: status === "ACCEPTED" ? picks : [],
-        windows: status === "ACCEPTED" ? windows.filter((w) => w.start) : [],
+        windows: status === "ACCEPTED" ? windows.filter((w) => w.start).map(({ key: _, ...w }) => w) : [], // eslint-disable-line @typescript-eslint/no-unused-vars
         reason: status === "ACCEPTED" && !p.admin ? reason : undefined,
       };
       const res = p.admin ? await setHelperAnswer(p.admin.invitationId, answer) : await respondToEvent(p.eventId, answer);
@@ -79,7 +101,7 @@ export function ResponseForm(p: Props) {
   // ---------- Choosing shifts ----------
   if (editing) {
     return (
-      <div className={`${box} space-y-4`}>
+      <div ref={editor} className={`${box} space-y-4`}>
         <div>
           <p className="font-medium">{p.admin ? `Hvilke vagter tager ${p.admin.name}?` : "Hvilke vagter tager du?"}</p>
           <p className="text-xs text-muted">Tag gerne hele vagter — det gør det nemmere for alle.</p>
@@ -135,7 +157,7 @@ export function ResponseForm(p: Props) {
                 : "Kan du kun en del af tiden? Søg om et eget tidsrum — koordinatoren skal godkende det."}
             </p>
             {windows.map((w, i) => (
-              <div key={i} className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-2">
+              <div key={w.key} className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-2">
                 {p.multiDay && (
                   <DateInput
                     aria-label="Dato"
@@ -165,7 +187,7 @@ export function ResponseForm(p: Props) {
                 </button>
               </div>
             ))}
-            <button type="button" className="text-xs underline underline-offset-2" onClick={() => setWindows([...windows, { date: p.eventDay, start: "", end: null }])}>
+            <button type="button" className="text-xs underline underline-offset-2" onClick={() => setWindows([...windows, { date: p.eventDay, start: "", end: null, key: nextKey.current++ }])}>
               + Eget tidsrum
             </button>
             {!p.admin && p.shifts.length > 0 && windows.some((w) => w.start) && (
@@ -185,7 +207,11 @@ export function ResponseForm(p: Props) {
         )}
 
 
-        {error && <p className="text-xs text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
         <div className="flex gap-2">
           <button type="button" className={buttonClass("primary")} disabled={pending} onClick={() => send("ACCEPTED")}>
             {pending ? "Sender …" : "Send svar"}
@@ -202,7 +228,7 @@ export function ResponseForm(p: Props) {
   if (p.admin) {
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={buttonClass("secondary", "sm")} disabled={pending} onClick={() => setEditing(true)}>
+        <button type="button" className={buttonClass("secondary", "sm")} disabled={pending} onClick={openEditor}>
           Ret vagter
         </button>
         {p.status !== "DECLINED" && (
@@ -210,7 +236,11 @@ export function ResponseForm(p: Props) {
             Meld fra
           </button>
         )}
-        {error && <p className="text-xs text-danger">{error}</p>}
+        {error && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
       </div>
     );
   }
@@ -219,12 +249,16 @@ export function ResponseForm(p: Props) {
   return (
     <div className={`${box} space-y-3`}>
       {p.status === "PENDING" ? <p className="font-medium">Kan du hjælpe til dette arrangement?</p> : <StatusLine status={p.status} partialApproval={p.partialApproval} partialReason={p.partialReason} summary={p.summary} />}
-      {error && <p className="text-xs text-danger">{error}</p>}
+      {error && (
+          <p role="alert" className="text-xs text-danger">
+            {error}
+          </p>
+        )}
       {p.status === "ACCEPTED" ? (
         <p className="text-xs text-muted">Kan du ikke alligevel, eller skal noget ændres? Kontakt koordinatoren.</p>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={buttonClass("primary")} disabled={pending} onClick={() => setEditing(true)}>
+          <button type="button" className={buttonClass("primary")} disabled={pending} onClick={openEditor}>
             {p.status === "DECLINED" ? "Tag vagter alligevel" : "Tag vagter"}
           </button>
           {p.status === "PENDING" && (

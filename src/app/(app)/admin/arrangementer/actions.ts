@@ -9,13 +9,17 @@ import { db } from "@/lib/db";
 import { lockEventStaffing, newlyOverbooked } from "@/lib/events/capacity";
 import { eventFormSchema, formToDb, movedPicks } from "@/lib/events/form";
 import { shiftName } from "@/lib/events/format";
-import { requireUser } from "@/lib/session";
+import { isEventLocked } from "@/lib/events/response";
+import { requireTeknik } from "@/lib/session";
 import { withEventRef } from "@/lib/events/ref";
+
+/** Thrown inside the create transaction to roll it back when the booking was already converted. */
+class RequestTaken extends Error {}
 
 export type SaveEventResult = { id?: string; error?: string; issues?: { path: string; message: string }[] };
 
 export async function saveEvent(eventId: string | null, input: unknown, requestId?: string): Promise<SaveEventResult> {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   if (eventId !== null) z.cuid().parse(eventId);
   if (requestId !== undefined) z.cuid().parse(requestId);
 
@@ -30,29 +34,39 @@ export async function saveEvent(eventId: string | null, input: unknown, requestI
 
   let id = eventId;
   if (id === null) {
+    // From a booking: the event is created and the request marked CONVERTED in one transaction, so
+    // a booking turns into one event only. Each withEventRef attempt is its own transaction, because
+    // a taken number (P2002) aborts the transaction it happens in.
     const created = await withEventRef(db, event.startsAt, (ref) =>
-      db.event.create({
-        data: {
-          ...event,
-          ...ref,
-          createdBy: { connect: { id: actor.id } },
-          contacts: { create: contacts },
-          shifts: { create: shifts.map(({ id: _, ...s }) => s) }, // eslint-disable-line @typescript-eslint/no-unused-vars
-        },
-        select: { id: true },
+      db.$transaction(async (tx) => {
+        const e = await tx.event.create({
+          data: {
+            ...event,
+            ...ref,
+            createdBy: { connect: { id: actor.id } },
+            contacts: { create: contacts },
+            shifts: { create: shifts.map(({ id: _, ...s }) => s) }, // eslint-disable-line @typescript-eslint/no-unused-vars
+          },
+          select: { id: true },
+        });
+        if (requestId) {
+          // The booking now lives on as an event; drop the request's copy of the organiser's data.
+          const { count } = await tx.eventRequest.updateMany({
+            where: { id: requestId, status: "SUBMITTED" },
+            data: { status: "CONVERTED", eventId: e.id, data: Prisma.DbNull },
+          });
+          if (!count) throw new RequestTaken();
+        }
+        return e;
       }),
-    );
+    ).catch((e) => {
+      if (e instanceof RequestTaken) return null;
+      throw e;
+    });
+    if (!created) return { error: "Bestillingen er allerede lavet til et arrangement." };
     id = created.id;
     await audit(actor.id, "event.create", "Event", id);
-
-    if (requestId) {
-      // The booking now lives on as an event; drop the request's copy of the organiser's data.
-      const { count } = await db.eventRequest.updateMany({
-        where: { id: requestId, status: "SUBMITTED" },
-        data: { status: "CONVERTED", eventId: id, data: Prisma.DbNull },
-      });
-      if (count) await audit(actor.id, "request.convert", "EventRequest", requestId);
-    }
+    if (requestId) await audit(actor.id, "request.convert", "EventRequest", requestId);
   } else {
     const existing = await db.event.findUnique({ where: { id }, select: { shifts: { select: { id: true } } } });
     if (!existing) return { error: "Arrangementet findes ikke længere." };
@@ -99,7 +113,7 @@ export async function saveEvent(eventId: string | null, input: unknown, requestI
 
 /** Deletes the event with its shifts, answers, contacts, notes and channel plans (e.g. a test event). */
 export async function deleteEvent(formData: FormData) {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   const id = z.cuid().parse(formData.get("eventId"));
   const { count } = await db.event.deleteMany({ where: { id } });
   if (count) await audit(actor.id, "event.delete", "Event", id);
@@ -114,13 +128,13 @@ export async function deleteEvent(formData: FormData) {
  * with "Ret vagter". Helpers normally take shifts themselves.
  */
 export async function addHelper(formData: FormData) {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   const eventId = z.cuid().parse(formData.get("eventId"));
   const userId = z.cuid().parse(formData.get("userId"));
 
-  const event = await db.event.findUnique({ where: { id: eventId }, select: { status: true } });
-  if (event?.status !== "PUBLISHED") return;
-  const user = await db.user.findFirst({ where: { id: userId, status: "ACTIVE", anonymizedAt: null }, select: { id: true } });
+  const event = await db.event.findUnique({ where: { id: eventId }, select: { status: true, startsAt: true, endsAt: true } });
+  if (event?.status !== "PUBLISHED" || isEventLocked(event)) return;
+  const user = await db.user.findFirst({ where: { id: userId, status: "ACTIVE", anonymizedAt: null, role: { not: "ADMINISTRATION" } }, select: { id: true } });
   if (!user) return;
 
   // Someone who said "Kan ikke" can still be put on (e.g. after a phone call); people already on stay as they are.
@@ -136,8 +150,11 @@ export async function addHelper(formData: FormData) {
 }
 
 export async function removeInvitation(formData: FormData) {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   const id = z.cuid().parse(formData.get("invitationId"));
+  const found = await db.invitation.findUnique({ where: { id }, select: { event: { select: { startsAt: true, endsAt: true } } } });
+  // A finished event keeps who worked it.
+  if (!found || isEventLocked(found.event)) return;
   const inv = await db.invitation.delete({ where: { id }, select: { eventId: true } }).catch(() => null);
   if (!inv) return;
   await audit(actor.id, "invitation.remove", "Invitation", id);
@@ -149,7 +166,7 @@ export async function removeInvitation(formData: FormData) {
 
 /** "Godkend": the helper's own time window stands; the rest of the place opens for others. */
 export async function approvePartial(formData: FormData) {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   const id = z.cuid().parse(formData.get("invitationId"));
   const inv = await db.invitation
     .update({ where: { id, status: "ACCEPTED", partialApproval: "PENDING" }, data: { partialApproval: null }, select: { eventId: true } })
@@ -161,16 +178,21 @@ export async function approvePartial(formData: FormData) {
 
 /** "Afvis": the helper is taken off, and the whole place opens again. They can answer anew. */
 export async function rejectPartial(formData: FormData) {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   const id = z.cuid().parse(formData.get("invitationId"));
-  const inv = await db.invitation.findUnique({ where: { id }, select: { eventId: true, status: true, partialApproval: true } });
-  if (!inv || inv.status !== "ACCEPTED" || inv.partialApproval !== "PENDING") return;
+  const inv = await db.invitation.findUnique({ where: { id }, select: { eventId: true } });
+  if (!inv) return;
 
-  await db.$transaction(async (tx) => {
+  const rejected = await db.$transaction(async (tx) => {
     await lockEventStaffing(tx, inv.eventId);
+    // Re-read under the lock: the coordinator may have approved or changed it in another tab meanwhile.
+    const current = await tx.invitation.findUnique({ where: { id }, select: { status: true, partialApproval: true } });
+    if (current?.status !== "ACCEPTED" || current.partialApproval !== "PENDING") return false;
     await tx.availability.deleteMany({ where: { invitationId: id } });
     await tx.invitation.update({ where: { id }, data: { status: "DECLINED", partialApproval: "REJECTED", partialReason: null, respondedAt: new Date() } });
+    return true;
   });
+  if (!rejected) return;
   await audit(actor.id, "invitation.partial_reject", "Invitation", id);
   revalidateStaffing(inv.eventId);
 }
@@ -200,14 +222,16 @@ function revalidateStaffing(eventId: string) {
 
 /** The coordinator says fewer people are fine in part of a shift (e.g. a quiet evening). */
 export async function approveGap(formData: FormData) {
-  const actor = await requireUser("LEAD");
+  const actor = await requireTeknik("LEAD");
   const shiftIds = formData.getAll("shiftId");
   const startsAt = formData.getAll("startsAt");
   const endsAt = formData.getAll("endsAt");
-  const { parts, enough } = gapSchema.parse({
+  const parsed = gapSchema.safeParse({
     parts: shiftIds.map((shiftId, i) => ({ shiftId, startsAt: startsAt[i], endsAt: endsAt[i] })),
     enough: formData.get("enough"),
   });
+  if (!parsed.success) return;
+  const { parts, enough } = parsed.data;
   const shifts = await db.shift.findMany({ where: { id: { in: parts.map((p) => p.shiftId) } }, select: { id: true, eventId: true, helpersNeeded: true } });
   const eventIds = new Set(shifts.map((s) => s.eventId));
   if (shifts.length !== new Set(parts.map((p) => p.shiftId)).size || eventIds.size !== 1) return;
@@ -227,8 +251,10 @@ export async function approveGap(formData: FormData) {
 }
 
 export async function unapproveGap(formData: FormData) {
-  const actor = await requireUser("LEAD");
-  const ids = z.array(z.cuid()).min(1).max(50).parse(formData.getAll("approvalId"));
+  const actor = await requireTeknik("LEAD");
+  const parsedIds = z.array(z.cuid()).min(1).max(50).safeParse(formData.getAll("approvalId"));
+  if (!parsedIds.success) return;
+  const ids = parsedIds.data;
   const approvals = await db.gapApproval.findMany({ where: { id: { in: ids } }, select: { id: true, shift: { select: { eventId: true } } } });
   const eventIds = new Set(approvals.map((a) => a.shift.eventId));
   if (eventIds.size !== 1) return;

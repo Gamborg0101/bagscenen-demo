@@ -1,15 +1,11 @@
 import "server-only";
 import { cache } from "react";
-import { redirect } from "next/navigation";
-import type { Role } from "@prisma/client";
+import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { gate, type Need, type TeknikRole } from "@/lib/areas";
 import { db } from "@/lib/db";
 
-const ROLE_RANK: Record<Role, number> = { HELPER: 0, LEAD: 1, ADMIN: 2 };
-
-export function hasRole(role: Role, minRole: Role): boolean {
-  return ROLE_RANK[role] >= ROLE_RANK[minRole];
-}
+export { hasRole } from "@/lib/areas";
 
 /** Current user from the DB (not just the JWT), or null. Cached per request. */
 export const currentUser = cache(async () => {
@@ -30,21 +26,31 @@ export const currentUser = cache(async () => {
       sessionVersion: true,
     },
   });
-  // A password change/reset bumps the version, which invalidates older sessions.
+  // A password change/reset, deactivation or a move between areas bumps the version, ending older sessions.
   if (!user || user.sessionVersion !== (session?.sv ?? 0)) return null;
   return user;
 });
 
 export type CurrentUser = NonNullable<Awaited<ReturnType<typeof currentUser>>>;
 
-/**
- * Guard for pages and Server Actions. Redirects if not logged in, not approved,
- * disabled, or below the required role.
- */
-export async function requireUser(minRole: Role = "HELPER"): Promise<CurrentUser> {
+async function guard(need: Need): Promise<CurrentUser> {
   const user = await currentUser();
-  if (!user || user.anonymizedAt || user.status === "DISABLED") redirect("/login");
-  if (user.status === "PENDING") redirect("/afventer");
-  if (!hasRole(user.role, minRole)) redirect("/");
+  const verdict = gate(user, need);
+  if (verdict === "login") redirect("/login");
+  if (verdict === "pending") redirect("/afventer");
+  if (verdict === "home") redirect("/");
+  if (verdict === "notFound" || !user) notFound();
   return user;
 }
+
+/** Any approved user, whatever their area (profile, the app shell). */
+export const requireSignedIn = () => guard({ area: "any" });
+
+/** Events, shifts, helpers, channel plans, booking links. ADMIN passes; ADMINISTRATION gets 404. */
+export const requireTeknik = (minRole: TeknikRole = "HELPER") => guard({ area: "teknik", minRole });
+
+/** Computer orders. ADMINISTRATION and ADMIN pass; HELPER and LEAD get 404. */
+export const requireAdministration = () => guard({ area: "administration" });
+
+/** Users and the log. */
+export const requireAdmin = () => requireTeknik("ADMIN");

@@ -2,13 +2,13 @@ import Link from "next/link";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { intakeSchema, intakeToForm } from "@/lib/events/intake";
-import { requireUser } from "@/lib/session";
+import { requireTeknik } from "@/lib/session";
 import { EventForm } from "../event-form";
 
 export const metadata = { title: "Nyt arrangement · Bagscenen" };
 
 export default async function NewEventPage({ searchParams }: { searchParams: Promise<{ bestilling?: string }> }) {
-  await requireUser("LEAD");
+  await requireTeknik("LEAD");
   const { bestilling } = await searchParams;
   const requestId = z.cuid().safeParse(bestilling).success ? bestilling : undefined;
 

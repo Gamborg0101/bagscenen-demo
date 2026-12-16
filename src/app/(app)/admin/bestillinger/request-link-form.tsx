@@ -8,6 +8,7 @@ import { createRequestLink, type RequestLinkState } from "./actions";
 export function RequestLinkForm() {
   const [state, action] = useActionState<RequestLinkState, FormData>(createRequestLink, {});
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
 
   if (state.url) {
     return (
@@ -18,13 +19,24 @@ export function RequestLinkForm() {
             type="button"
             className={buttonClass("secondary")}
             onClick={async () => {
-              await navigator.clipboard.writeText(state.url!);
-              setCopied(true);
+              // Can fail (no permission, insecure context); then the admin copies it by hand.
+              try {
+                await navigator.clipboard.writeText(state.url!);
+                setCopied(true);
+                setCopyFailed(false);
+              } catch {
+                setCopyFailed(true);
+              }
             }}
           >
             {copied ? "Kopieret" : "Kopiér"}
           </button>
         </div>
+        {copyFailed && (
+          <p role="alert" className="text-xs text-danger">
+            Kunne ikke kopiere – markér linket og kopiér selv.
+          </p>
+        )}
         <p className="text-xs text-muted">Send linket til arrangøren. Det kan bruges én gang og udløber om 30 dage. Det vises kun nu.</p>
         <button type="button" className="text-xs underline" onClick={() => window.location.reload()}>
           Opret et link mere

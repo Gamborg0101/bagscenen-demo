@@ -2,6 +2,7 @@ import "server-only";
 import type { Availability, Shift } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Window } from "@/lib/coverage";
+import { inTeknik } from "@/lib/areas";
 import { hasRole, type CurrentUser } from "@/lib/session";
 import { isEventLocked } from "./response";
 
@@ -13,6 +14,7 @@ type ViewableEvent = { id: string; status: string; startsAt: Date; endsAt: Date 
  * Leads and admins see everything.
  */
 export async function canViewEvent(user: CurrentUser, event: ViewableEvent): Promise<boolean> {
+  if (!inTeknik(user.role)) return false;
   if (hasRole(user.role, "LEAD")) return true;
   if (event.status === "DRAFT") return false;
   if (event.status === "PUBLISHED" && !isEventLocked(event)) return true;
@@ -61,6 +63,7 @@ export function availabilityWindow(a: Availability, shifts: Shift[]): Window {
  * until the event is over.
  */
 export async function canEditPlans(user: CurrentUser, event: { id: string; startsAt: Date; endsAt: Date | null }): Promise<boolean> {
+  if (!inTeknik(user.role)) return false;
   if (hasRole(user.role, "LEAD")) return true;
   if (isEventLocked(event)) return false;
   const inv = await db.invitation.findUnique({

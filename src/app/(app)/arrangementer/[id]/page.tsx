@@ -4,6 +4,7 @@ import { z } from "zod";
 import { CoverageTimeline } from "@/components/coverage-timeline";
 import { EventSheet, Section } from "@/components/event-sheet";
 import { NotesLog } from "@/components/notes-log";
+import { addNote, deleteNote } from "@/app/(app)/arrangementer/actions";
 import { PlansSection } from "@/components/plans-section";
 import { copySources, eventPlans } from "@/lib/channel-plan-queries";
 import { toDateInput } from "@/lib/datetime";
@@ -12,11 +13,11 @@ import { describeAvailability } from "@/lib/events/format";
 import { getEventWithRelations } from "@/lib/events/queries";
 import { isEventLocked } from "@/lib/events/response";
 import { displayName, eventCoverage, heldInvitations, initialAnswer, notesView, shiftOptions, staffingFrom, timelineHelpers } from "@/lib/events/view";
-import { hasRole, requireUser } from "@/lib/session";
+import { hasRole, requireTeknik } from "@/lib/session";
 import { ResponseForm } from "./response-form";
 
 export default async function HelperEventPage({ params }: { params: Promise<{ id: string }> }) {
-  const user = await requireUser();
+  const user = await requireTeknik();
   const { id } = await params;
   if (!z.cuid().safeParse(id).success) notFound();
 
@@ -99,7 +100,7 @@ export default async function HelperEventPage({ params }: { params: Promise<{ id
         }
       >
         <PlansSection eventId={event.id} plans={plans} bands={event.bands} canEdit={canEditPlanList} sources={canEditPlanList ? await copySources(user, id) : []} />
-        <NotesLog eventId={event.id} notes={notesView(notes, user)} canWrite={mine.status === "ACCEPTED" && !isEventLocked(event)} />
+        <NotesLog add={addNote.bind(null, event.id)} remove={deleteNote} notes={notesView(notes, user)} canWrite={mine.status === "ACCEPTED" && !isEventLocked(event)} />
       </EventSheet>
     </div>
   );
